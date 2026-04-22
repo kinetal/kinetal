@@ -1,0 +1,191 @@
+syntax = "proto3";
+
+package kinetal;
+
+// Kinlet gRPC service - communication between apiserver/controller and kinlet
+service KinletService {
+    // Get node status
+    rpc GetNodeStatus(GetNodeStatusRequest) returns (GetNodeStatusResponse);
+
+    // Create agent pod on the node
+    rpc CreateAgentPod(CreateAgentPodRequest) returns (CreateAgentPodResponse);
+
+    // Delete agent pod from the node
+    rpc DeleteAgentPod(DeleteAgentPodRequest) returns (DeleteAgentPodResponse);
+
+    // Get agent pod status
+    rpc GetAgentPodStatus(GetAgentPodStatusRequest) returns (GetAgentPodStatusResponse);
+
+    // List all agent pods on the node
+    rpc ListAgentPods(ListAgentPodsRequest) returns (ListAgentPodsResponse);
+
+    // Stream events from kinlet to apiserver
+    rpc StreamEvents(StreamEventsRequest) returns (stream AgentPodEvent);
+
+    // Execute tool on the node
+    rpc ExecuteTool(ExecuteToolRequest) returns (ExecuteToolResponse);
+
+    // Update agent memory
+    rpc UpdateMemory(UpdateMemoryRequest) returns (UpdateMemoryResponse);
+}
+
+// Node status messages
+message GetNodeStatusRequest {
+    string node_name = 1;
+}
+
+message GetNodeStatusResponse {
+    string node_name = 1;
+    NodePhase phase = 2;
+    NodeResources allocatable = 3;
+    NodeResources capacity = 4;
+    repeated string agent_pod_ids = 5;
+    int64 last_heartbeat = 6;
+}
+
+message NodeResources {
+    string cpu = 1;
+    string memory = 2;
+    string gpu = 3;
+    int32 max_agents = 4;
+}
+
+enum NodePhase {
+    NODE_PHASE_UNSPECIFIED = 0;
+    NODE_PHASE_PENDING = 1;
+    NODE_PHASE_RUNNING = 2;
+    NODE_PHASE_NOT_READY = 3;
+    NODE_PHASE_TERMINATED = 4;
+}
+
+// Agent pod creation
+message CreateAgentPodRequest {
+    string pod_id = 1;
+    string namespace = 2;
+    string pod_name = 3;
+    bytes pod_spec = 4; // Serialized AgentPodSpec as JSON
+}
+
+message CreateAgentPodResponse {
+    bool success = 1;
+    string message = 2;
+}
+
+// Agent pod deletion
+message DeleteAgentPodRequest {
+    string pod_id = 1;
+    string namespace = 2;
+}
+
+message DeleteAgentPodResponse {
+    bool success = 1;
+    string message = 2;
+}
+
+// Agent pod status
+message GetAgentPodStatusRequest {
+    string pod_id = 1;
+    string namespace = 2;
+}
+
+message GetAgentPodStatusResponse {
+    string pod_id = 1;
+    AgentPodPhase phase = 2;
+    repeated AgentStatus agents = 3;
+    string message = 4;
+    int64 started_at = 5;
+}
+
+message AgentStatus {
+    string name = 1;
+    AgentPhase phase = 2;
+    string message = 3;
+    int64 last_activity = 4;
+    int32 message_count = 5;
+    int64 tokens_used = 6;
+}
+
+enum AgentPodPhase {
+    AGENT_POD_PHASE_UNSPECIFIED = 0;
+    AGENT_POD_PHASE_PENDING = 1;
+    AGENT_POD_PHASE_RUNNING = 2;
+    AGENT_POD_PHASE_SUCCEEDED = 3;
+    AGENT_POD_PHASE_FAILED = 4;
+    AGENT_POD_PHASE_TERMINATED = 5;
+}
+
+enum AgentPhase {
+    AGENT_PHASE_UNSPECIFIED = 0;
+    AGENT_PHASE_PENDING = 1;
+    AGENT_PHASE_RUNNING = 2;
+    AGENT_PHASE_SUCCEEDED = 3;
+    AGENT_PHASE_FAILED = 4;
+    AGENT_PHASE_WAITING = 5;
+}
+
+// List agent pods
+message ListAgentPodsRequest {
+    string namespace = 1;
+}
+
+message ListAgentPodsResponse {
+    repeated AgentPodInfo pods = 1;
+}
+
+message AgentPodInfo {
+    string pod_id = 1;
+    string namespace = 2;
+    string pod_name = 3;
+    AgentPodPhase phase = 4;
+}
+
+// Event streaming
+message StreamEventsRequest {
+    string node_name = 1;
+}
+
+message AgentPodEvent {
+    string event_id = 1;
+    int64 timestamp = 2;
+    string pod_id = 3;
+    string namespace = 4;
+    AgentPodEventType event_type = 5;
+    string message = 6;
+    AgentPodPhase phase = 7;
+}
+
+enum AgentPodEventType {
+    AGENT_POD_EVENT_TYPE_UNSPECIFIED = 0;
+    AGENT_POD_EVENT_TYPE_STARTED = 1;
+    AGENT_POD_EVENT_TYPE_RUNNING = 2;
+    AGENT_POD_EVENT_TYPE_COMPLETED = 3;
+    AGENT_POD_EVENT_TYPE_FAILED = 4;
+    AGENT_POD_EVENT_TYPE_TERMINATED = 5;
+}
+
+// Tool execution
+message ExecuteToolRequest {
+    string pod_id = 1;
+    string agent_name = 2;
+    string tool_name = 3;
+    bytes tool_input = 4; // JSON serialized input
+}
+
+message ExecuteToolResponse {
+    bool success = 1;
+    bytes output = 2; // JSON serialized output
+    string error = 3;
+}
+
+// Memory management
+message UpdateMemoryRequest {
+    string pod_id = 1;
+    string agent_name = 2;
+    string memory_type = 3; // short_term, long_term, episodic
+    bytes memory_data = 4; // JSON serialized memory
+}
+
+message UpdateMemoryResponse {
+    bool success = 1;
+    string message = 2;
+}

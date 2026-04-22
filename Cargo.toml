@@ -1,0 +1,97 @@
+[package]
+name = "kinetal"
+version = "0.1.0"
+edition = "2024"
+authors = ["Kinetal Team"]
+license = "MIT"
+repository = "https://github.com/kinetal/kinetal"
+
+[lib]
+name = "kinetal"
+path = "src/lib.rs"
+
+# Binary definitions for each component
+[[bin]]
+name = "kin-apiserver"
+path = "src/bin/kin-apiserver.rs"
+
+[[bin]]
+name = "kin-scheduler"
+path = "src/bin/kin-scheduler.rs"
+
+[[bin]]
+name = "kin-controller"
+path = "src/bin/kin-controller.rs"
+
+[[bin]]
+name = "kinctl"
+path = "src/bin/kinctl.rs"
+
+[[bin]]
+name = "kinlet"
+path = "src/bin/kinlet.rs"
+
+[dependencies]
+# Async runtime
+tokio = { version = "1.40", features = ["full"] }
+tokio-stream = "0.1"
+
+# Web framework (for apiserver)
+axum = { version = "0.7", features = ["json", "ws"] }
+tower = "0.5"
+tower-http = { version = "0.5", features = ["cors", "trace"] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_bytes = "0.11"
+
+# etcd client
+etcd-client = "0.14"
+
+# gRPC
+tonic = "0.12"
+prost = "0.13"
+prost-types = "0.13"
+
+# CLI (for kinctl)
+clap = { version = "4.5", features = ["derive"] }
+clap_complete = "4.5"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Error handling
+thiserror = "1.0"
+anyhow = "1.0"
+
+# Time handling
+chrono = { version = "0.4", features = ["serde"] }
+
+# UUID
+uuid = { version = "1.10", features = ["v4", "serde"] }
+
+# HTTP client
+reqwest = { version = "0.12", features = ["json"] }
+hyper = "1.4"
+
+# Utilities
+bytes = "1.7"
+base64 = "0.22"
+futures = "0.3"
+futures-util = "0.3"
+async-trait = "0.1"
+pin-project = "1.1"
+
+# Configuration
+config = "0.14"
+
+# Hostname (for kinlet)
+hostname = "0.4"
+
+[dev-dependencies]
+mockall = "0.13"
+
+[build-dependencies]
+tonic-build = "0.12"
