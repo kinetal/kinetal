@@ -7,6 +7,7 @@ pub mod apis;
 pub mod client;
 pub mod constants;
 pub mod error;
+pub mod ari;
 
 // Component modules
 pub mod apiserver;
@@ -18,8 +19,8 @@ pub mod kinlet;
 // Re-export commonly used types
 pub use apis::{
     agent_config::{AgentConfig, ConfigValue},
-    agent_deployment::{AgentDeployment, AgentDeploymentSpec, AgentDeploymentStatus, RolloutConfig},
-    agent_pod::{AgentPod, AgentPodPhase, AgentPodSpec, AgentPodStatus, AgentSpec, CommunicationMode, RestartPolicy},
+    agent_deployment::{AgentDeployment, AgentDeploymentSpec, AgentDeploymentStatus, AgentPodTemplateSpec, RolloutConfig},
+    agent_pod::{AgentPod, AgentPodPhase, AgentPodSpec, AgentPodStatus, AgentSpec, AgentPhase, AgentStatus, CommunicationMode, RestartPolicy, NodeSelector},
     agent_replica_set::{AgentReplicaSet, AgentReplicaSetSpec, AgentReplicaSetStatus},
     agent_secret::{AgentSecret, SecretValue},
     agent_service::{AgentService, AgentServiceSpec, AgentServiceStatus, ServicePort, ServiceType},
@@ -31,3 +32,13 @@ pub use apis::{
 pub use client::{Client, WatchStream, WatchEvent, WatchEventType};
 pub use error::{Error, Result};
 pub use constants::*;
+
+// ARI (Agent Runtime Interface) exports
+pub use ari::{
+    types::*,
+    traits::{AgentRuntime, AgentRuntimeFactory},
+    RuntimeService,
+    ClaudeCodeRuntime,
+    CodeRuntime,
+    OpenClawRuntime,
+};

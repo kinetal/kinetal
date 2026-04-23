@@ -1,6 +1,8 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::net::IpAddr;
+use crate::ari::{RuntimeConfig, RuntimeType};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KinletConfig {
@@ -24,6 +26,18 @@ pub struct KinletConfig {
 
     #[serde(default = "default_max_agents")]
     pub max_agents: i32,
+
+    /// Default runtime type to use for agents
+    #[serde(default = "default_runtime_type")]
+    pub default_runtime_type: RuntimeType,
+
+    /// Runtime configurations (keyed by runtime type)
+    #[serde(default)]
+    pub runtime_configs: HashMap<String, RuntimeConfig>,
+
+    /// Enable ARI
+    #[serde(default = "default_enable_ari")]
+    pub enable_ari: bool,
 }
 
 impl KinletConfig {
@@ -66,4 +80,12 @@ fn default_heartbeat_interval_secs() -> u64 {
 
 fn default_max_agents() -> i32 {
     110
+}
+
+fn default_runtime_type() -> RuntimeType {
+    RuntimeType::ClaudeCode
+}
+
+fn default_enable_ari() -> bool {
+    true
 }
