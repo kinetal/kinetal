@@ -1,6 +1,6 @@
+use super::meta::ObjectMeta;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use super::meta::ObjectMeta;
 
 /// AgentConfig holds configuration data for agents
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

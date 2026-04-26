@@ -2,9 +2,9 @@ use anyhow::Result;
 use std::net::SocketAddr;
 use tracing::info;
 
-use tower_http::cors::{Any, CorsLayer};
 use kinetal::apiserver::api::routes::create_router;
 use kinetal::apiserver::config::ApiServerConfig;
+use tower_http::cors::{Any, CorsLayer};
 
 #[tokio::main]
 async fn main() -> Result<()> {

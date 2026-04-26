@@ -31,13 +31,16 @@ impl ApiServerConfig {
             .add_source(config::Environment::with_prefix("KIN_APISERVER"))
             .build()?;
 
-        settings.try_deserialize()
+        settings
+            .try_deserialize()
             .map_err(|e| anyhow::anyhow!("Failed to parse config: {}", e))
     }
 }
 
 fn default_bind_address() -> IpAddr {
-    "0.0.0.0".parse().unwrap_or_else(|_| IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+    "0.0.0.0"
+        .parse()
+        .unwrap_or_else(|_| IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
 }
 
 fn default_port() -> u16 {

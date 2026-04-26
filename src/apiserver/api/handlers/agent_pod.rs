@@ -1,7 +1,7 @@
 use axum::{
+    Json,
     extract::{Path, Query, State},
     http::StatusCode,
-    Json,
     response::IntoResponse,
 };
 use serde::Deserialize;
@@ -32,17 +32,24 @@ pub async fn get_agent_pod(
 ) -> (StatusCode, Json<serde_json::Value>) {
     debug!("Getting AgentPod: {}/{}", namespace, name);
 
-    match state.etcd_client.get::<AgentPod>("agentpods", &namespace, &name).await {
-        Ok(pod) => (StatusCode::OK, Json(serde_json::to_value(pod).unwrap_or_default())),
+    match state
+        .etcd_client
+        .get::<AgentPod>("agentpods", &namespace, &name)
+        .await
+    {
+        Ok(pod) => (
+            StatusCode::OK,
+            Json(serde_json::to_value(pod).unwrap_or_default()),
+        ),
         Err(KinetalError::NotFound(_)) => (
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "message": "AgentPod not found" }))
+            Json(serde_json::json!({ "message": "AgentPod not found" })),
         ),
         Err(e) => {
             error!("Failed to get AgentPod: {:?}", e);
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "message": format!("Internal error: {:?}", e) }))
+                Json(serde_json::json!({ "message": format!("Internal error: {:?}", e) })),
             )
         }
     }
@@ -56,7 +63,11 @@ pub async fn list_agent_pods(
 ) -> (StatusCode, Json<serde_json::Value>) {
     debug!("Listing AgentPods in namespace: {}", namespace);
 
-    match state.etcd_client.list::<AgentPod>("agentpods", &namespace).await {
+    match state
+        .etcd_client
+        .list::<AgentPod>("agentpods", &namespace)
+        .await
+    {
         Ok(pods) => (
             StatusCode::OK,
             Json(serde_json::json!({
@@ -66,13 +77,13 @@ pub async fn list_agent_pods(
                     "resourceVersion": "1"
                 },
                 "items": pods
-            }))
+            })),
         ),
         Err(e) => {
             error!("Failed to list AgentPods: {:?}", e);
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "message": format!("Internal error: {:?}", e) }))
+                Json(serde_json::json!({ "message": format!("Internal error: {:?}", e) })),
             )
         }
     }
@@ -91,7 +102,7 @@ pub async fn create_agent_pod(
     if let Err(e) = validate_pod_spec(&pod) {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "message": format!("Validation error: {}", e) }))
+            Json(serde_json::json!({ "message": format!("Validation error: {}", e) })),
         );
     }
 
@@ -99,7 +110,7 @@ pub async fn create_agent_pod(
     if params.dry_run.unwrap_or(false) {
         return (
             StatusCode::ACCEPTED,
-            Json(serde_json::json!({ "message": "Dry run successful" }))
+            Json(serde_json::json!({ "message": "Dry run successful" })),
         );
     }
 
@@ -112,13 +123,13 @@ pub async fn create_agent_pod(
     match state.etcd_client.create("agentpods", &pod_to_create).await {
         Ok(()) => (
             StatusCode::CREATED,
-            Json(serde_json::to_value(pod_to_create).unwrap_or_default())
+            Json(serde_json::to_value(pod_to_create).unwrap_or_default()),
         ),
         Err(e) => {
             error!("Failed to create AgentPod: {:?}", e);
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "message": format!("Failed to create pod: {:?}", e) }))
+                Json(serde_json::json!({ "message": format!("Failed to create pod: {:?}", e) })),
             )
         }
     }
@@ -133,18 +144,22 @@ pub async fn update_agent_pod(
     debug!("Updating AgentPod: {}/{}", namespace, name);
 
     // Verify pod exists
-    match state.etcd_client.get::<AgentPod>("agentpods", &namespace, &name).await {
+    match state
+        .etcd_client
+        .get::<AgentPod>("agentpods", &namespace, &name)
+        .await
+    {
         Ok(_) => {}
         Err(KinetalError::NotFound(_)) => {
             return (
                 StatusCode::NOT_FOUND,
-                Json(serde_json::json!({ "message": "AgentPod not found" }))
+                Json(serde_json::json!({ "message": "AgentPod not found" })),
             );
         }
         Err(e) => {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "message": format!("Internal error: {:?}", e) }))
+                Json(serde_json::json!({ "message": format!("Internal error: {:?}", e) })),
             );
         }
     }
@@ -153,17 +168,20 @@ pub async fn update_agent_pod(
     if let Err(e) = validate_pod_spec(&pod) {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "message": format!("Validation error: {}", e) }))
+            Json(serde_json::json!({ "message": format!("Validation error: {}", e) })),
         );
     }
 
     match state.etcd_client.update("agentpods", &pod).await {
-        Ok(()) => (StatusCode::OK, Json(serde_json::to_value(pod).unwrap_or_default())),
+        Ok(()) => (
+            StatusCode::OK,
+            Json(serde_json::to_value(pod).unwrap_or_default()),
+        ),
         Err(e) => {
             error!("Failed to update AgentPod: {:?}", e);
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "message": format!("Failed to update pod: {:?}", e) }))
+                Json(serde_json::json!({ "message": format!("Failed to update pod: {:?}", e) })),
             )
         }
     }
@@ -176,7 +194,11 @@ pub async fn delete_agent_pod(
 ) -> (StatusCode, Json<serde_json::Value>) {
     debug!("Deleting AgentPod: {}/{}", namespace, name);
 
-    match state.etcd_client.delete("agentpods", &namespace, &name).await {
+    match state
+        .etcd_client
+        .delete("agentpods", &namespace, &name)
+        .await
+    {
         Ok(()) => (
             StatusCode::OK,
             Json(serde_json::json!({
@@ -185,17 +207,17 @@ pub async fn delete_agent_pod(
                 "metadata": {},
                 "status": "Success",
                 "details": { "name": name, "kind": "agentpods" }
-            }))
+            })),
         ),
         Err(KinetalError::NotFound(_)) => (
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "message": "AgentPod not found" }))
+            Json(serde_json::json!({ "message": "AgentPod not found" })),
         ),
         Err(e) => {
             error!("Failed to delete AgentPod: {:?}", e);
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "message": format!("Failed to delete pod: {:?}", e) }))
+                Json(serde_json::json!({ "message": format!("Failed to delete pod: {:?}", e) })),
             )
         }
     }

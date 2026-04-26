@@ -20,7 +20,8 @@ impl ControllerConfig {
             .add_source(config::Environment::with_prefix("KIN_CONTROLLER"))
             .build()?;
 
-        settings.try_deserialize()
+        settings
+            .try_deserialize()
             .map_err(|e| anyhow::anyhow!("Failed to parse config: {}", e))
     }
 }

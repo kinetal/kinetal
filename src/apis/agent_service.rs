@@ -1,5 +1,5 @@
+use super::meta::{LabelSelector, ObjectMeta};
 use serde::{Deserialize, Serialize};
-use super::meta::{ObjectMeta, LabelSelector};
 
 /// AgentService defines a logical set of AgentPods and a policy to access them
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -12,7 +12,11 @@ pub struct AgentService {
 
 impl AgentService {
     pub fn new(metadata: ObjectMeta, spec: AgentServiceSpec) -> Self {
-        Self { metadata, spec, status: None }
+        Self {
+            metadata,
+            spec,
+            status: None,
+        }
     }
 }
 

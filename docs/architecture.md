@@ -1,289 +1,189 @@
 # 架构设计
 
-本文档详细描述 Kinetal 的系统架构和设计理念。
+本文档描述 Kinetal 作为 **Agent 编排调度系统** 的整体架构。它的目标不是简单地“运行 Agent”，而是把 Agent 的声明、放置、协作、恢复和治理组织成一个可持续收敛的系统。
 
-## 设计理念
+## 设计目标
 
-Kinetal 的设计深受 Kubernetes 启发，将 AI Agent 视为一等公民。核心理念包括：
+Kinetal 的架构可以用四句话概括：
 
-1. **声明式 API**：用户声明期望状态，系统负责达成
-2. **控制器模式**：持续调谐实际状态向期望状态收敛
-3. **微服务架构**：各组件松耦合，通过 etcd 通信
-4. **可扩展性**：支持自定义调度策略和控制器
+1. **声明式**：用户描述期望状态，系统负责把状态做出来
+2. **可调度**：Agent 不是固定绑定某台机器，而是可被策略化地放置到合适节点
+3. **可编排**：多个 Agent 可以作为一个协作单元共同执行
+4. **可收敛**：控制器和调度器持续运行，系统会自动恢复到期望状态
 
-## 系统架构
+## 系统边界
 
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                           用户层                                     │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐                  │
-│  │   kinctl    │  │  Dashboard  │  │   SDK/API   │                  │
-│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘                  │
-└─────────┼────────────────┼────────────────┼──────────────────────────┘
-          │                │                │
-          └────────────────┴────────────────┘
-                           │
-                           ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                        控制平面 (Control Plane)                       │
-│                                                                      │
-│  ┌───────────────────────────────────────────────────────────────┐  │
-│  │                      kin-apiserver                             │  │
-│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐            │  │
-│  │  │   REST API  │  │ 验证/准入   │  │  Webhooks   │            │  │
-│  │  └─────────────┘  └─────────────┘  └─────────────┘            │  │
-│  └───────────────────────────────────────────────────────────────┘  │
-│                                                                      │
-│  ┌──────────────────────┐  ┌────────────────────────────────────┐   │
-│  │    kin-scheduler     │  │        kin-controller              │   │
-│  │                      │  │                                    │   │
-│  │  ┌────────────────┐  │  │  ┌─────────────────────────────┐  │   │
-│  │  │ Predicate 检查 │  │  │  │  DeploymentController       │  │   │
-│  │  ├────────────────┤  │  │  ├─────────────────────────────┤  │   │
-│  │  │ Priority 评分  │  │  │  │  ReplicaSetController       │  │   │
-│  │  ├────────────────┤  │  │  ├─────────────────────────────┤  │   │
-│  │  │ 绑定决策      │  │  │  │  NodeController (规划中)    │  │   │
-│  │  └────────────────┘  │  │  └─────────────────────────────┘  │   │
-│  └──────────────────────┘  └────────────────────────────────────┘   │
-│                                                                      │
-│  ┌───────────────────────────────────────────────────────────────┐  │
-│  │                         etcd                                   │  │
-│  │              (分布式键值存储 / 状态一致性)                       │  │
-│  └───────────────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────────┘
-                           │
-                           ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                        数据平面 (Data Plane)                          │
-│                                                                      │
-│  ┌─────────────────────────────────────────────────────────────┐    │
-│  │                          kinlet                               │    │
-│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐          │    │
-│  │  │ gRPC Server │  │ Agent Manager│  │Memory Manager│          │    │
-│  │  └─────────────┘  └─────────────┘  └─────────────┘          │    │
-│  │                                                               │    │
-│  │  ┌─────────────────────────────────────────────────────────┐ │    │
-│  │  │                    Agent Runtime                         │ │    │
-│  │  │  ┌────────┐  ┌────────┐  ┌────────┐  ┌────────┐        │ │    │
-│  │  │  │Agent 1 │  │Agent 2 │  │Agent 3 │  │Agent N │        │ │    │
-│  │  │  └────────┘  └────────┘  └────────┘  └────────┘        │ │    │
-│  │  └─────────────────────────────────────────────────────────┘ │    │
-│  └─────────────────────────────────────────────────────────────┘    │
-└─────────────────────────────────────────────────────────────────────┘
+```text
+┌──────────────────────────────────────────────────────────┐
+│ 用户 / CLI / SDK                                         │
+│  - 声明资源                                               │
+│  - 查询状态                                               │
+│  - 触发更新                                               │
+└───────────────────────┬──────────────────────────────────┘
+                        ▼
+┌──────────────────────────────────────────────────────────┐
+│ 控制平面                                                  │
+│  kin-apiserver   kin-controller   kin-scheduler          │
+│  - 接收资源       - 收敛期望状态       - 节点放置决策      │
+│  - 持久化状态     - 管理副本与版本     - 绑定 AgentPod     │
+└───────────────────────┬──────────────────────────────────┘
+                        ▼
+┌──────────────────────────────────────────────────────────┐
+│ 执行平面                                                  │
+│  kinlet                                                   │
+│  - 节点注册 / 心跳                                         │
+│  - Agent runtime 管理                                      │
+│  - Pod 级生命周期同步                                      │
+└──────────────────────────────────────────────────────────┘
 ```
 
-## 组件详解
+## 关键角色
 
 ### kin-apiserver
 
-API 服务器是控制平面的入口，负责：
+控制平面的统一入口，负责：
 
-- **REST API**：提供资源的 CRUD 操作
-- **认证授权**：验证请求身份和权限
-- **准入控制**：验证和修改资源请求
-- **etcd 交互**：持久化存储资源状态
-
-#### API 路由
-
-```
-/api/v1/namespaces/{namespace}/agentpods/{name}
-/api/v1/namespaces/{namespace}/agentdeployments/{name}
-/api/v1/namespaces/{namespace}/agentreplicasets/{name}
-/api/v1/namespaces/{namespace}/agentservices/{name}
-/api/v1/namespaces/{namespace}/agentconfigs/{name}
-/api/v1/namespaces/{namespace}/agentsecrets/{name}
-/api/v1/nodes/{name}
-/api/v1/namespaces/{name}
-```
-
-### kin-scheduler
-
-调度器负责将 AgentPod 绑定到合适的节点：
-
-#### 调度流程
-
-1. **Predicate 过滤**：排除不满足条件的节点
-   - NodeSelector 匹配
-   - 污点/容忍检查
-   - 资源容量检查
-   - 节点亲和性检查
-
-2. **Priority 评分**：对候选节点打分
-   - 负载均衡策略
-   - 资源利用率
-   - 亲和性偏好
-
-3. **绑定**：将 Pod 绑定到得分最高的节点
+- 资源 CRUD
+- 资源校验与基础状态管理
+- etcd 持久化
+- watch / list 支持
 
 ### kin-controller
 
-控制器管理器运行多个控制器，每个控制器负责一种资源类型：
+控制器管理器负责把“声明”收敛成“实际对象”：
 
-#### Deployment Controller
+- Deployment 控制器维护副本期望
+- ReplicaSet 控制器维持固定数量的 Pod
+- Pod 状态会在循环中不断被校正
 
-```
-AgentDeployment -> AgentReplicaSet -> AgentPod
-```
+### kin-scheduler
 
-- 监听 Deployment 变更
-- 创建/更新 ReplicaSet
-- 管理滚动更新策略
+调度器负责把等待执行的 AgentPod 放置到最合适的 KinNode：
 
-#### ReplicaSet Controller
-
-- 维护期望副本数
-- 创建/删除 Pod
-- 更新状态信息
+- 读取待调度 Pod
+- 筛选健康节点
+- 根据策略评分
+- 写回 `node_name` 形成绑定
 
 ### kinlet
 
-Kinlet 是运行在每个工作节点上的代理：
+运行在节点上的执行代理，负责：
 
-#### 主要职责
+- 节点注册
+- 心跳与容量回报
+- 监听分配到本节点的 Pod
+- 管理 Agent runtime、工具、记忆和生命周期
 
-1. **节点注册**：向控制平面注册节点信息
-2. **心跳上报**：定期更新节点状态
-3. **Pod 生命周期管理**：
-   - 启动/停止 Agent
-   - 状态同步
-4. **Agent 管理**：
-   - 调用 LLM API
-   - 管理工具执行
-   - 维护 Agent 内存
+## 数据流
 
-## 数据模型
+### 1. 提交资源
 
-### 资源层次结构
+用户通过 `kinctl` 或 API 提交 AgentPod / Deployment。
 
-```
-Namespace
-├── AgentDeployment
-│   └── AgentReplicaSet
-│       └── AgentPod
-│           └── Agent[]
-├── AgentService
-├── AgentConfig
-└── AgentSecret
+### 2. 存储与分发
 
-KinNode (集群级别)
-```
+资源被写入 etcd，控制器和调度器通过 list / watch 获取变更。
 
-### 元数据 (ObjectMeta)
+### 3. 调度
 
-所有资源共享的元数据字段：
+Scheduler 为未绑定节点的 AgentPod 选择目标 KinNode。
 
-```rust
-pub struct ObjectMeta {
-    pub name: String,
-    pub namespace: String,
-    pub uid: Option<String>,
-    pub resource_version: Option<String>,
-    pub generation: Option<i64>,
-    pub creation_timestamp: Option<i64>,
-    pub deletion_timestamp: Option<i64>,
-    pub labels: BTreeMap<String, String>,
-    pub annotations: BTreeMap<String, String>,
-    pub owner_references: Vec<OwnerReference>,
-    pub finalizers: Vec<String>,
-}
-```
+### 4. 执行
 
-## etcd 数据布局
+Kinlet 收到绑定到本节点的 Pod 后，启动相应 Agent runtime。
 
-```
-/kinetal/
-├── agentpods/
-│   ├── default/
-│   │   ├── pod-1
-│   │   └── pod-2
-│   └── production/
-│       └── pod-3
-├── agentdeployments/
-│   └── default/
-│       └── deployment-1
-├── agentreplicasets/
-│   └── default/
-│       └── replicaset-1
-├── kinnodes/
-│   ├── node-1
-│   └── node-2
-└── namespaces/
-    ├── default
-    └── production
-```
+### 5. 收敛
 
-## 通信协议
+Controller 持续检查副本、状态和可用性，修正偏差。
 
-### kinlet gRPC 服务
+## 资源模型
 
-```protobuf
-service KinletService {
-    rpc GetNodeStatus(GetNodeStatusRequest) returns (GetNodeStatusResponse);
-    rpc CreateAgentPod(CreateAgentPodRequest) returns (CreateAgentPodResponse);
-    rpc DeleteAgentPod(DeleteAgentPodRequest) returns (DeleteAgentPodResponse);
-    rpc GetAgentPodStatus(GetAgentPodStatusRequest) returns (GetAgentPodStatusResponse);
-    rpc ListAgentPods(ListAgentPodsRequest) returns (ListAgentPodsResponse);
-    rpc StreamEvents(StreamEventsRequest) returns (stream AgentPodEvent);
-    rpc ExecuteTool(ExecuteToolRequest) returns (ExecuteToolResponse);
-    rpc UpdateMemory(UpdateMemoryRequest) returns (UpdateMemoryResponse);
-}
-```
+Kinetal 当前的核心资源可以按两类理解：
 
-## 控制器模式
+### 编排对象
 
-### 调谐循环 (Reconciliation Loop)
+- `AgentDeployment`：长期运行、可滚动更新的工作负载
+- `AgentReplicaSet`：固定副本数的中间收敛层
+- `AgentPod`：最小调度与执行单元
+- `AgentWorkflow`：多任务 Agent 编排对象
+- `AgentPolicy`：编排和调度的复用默认值
+- `AgentService`：对外访问与路由入口
 
-```rust
-async fn reconcile(&self) -> Result<()> {
-    // 1. 获取期望状态
-    let desired = self.get_desired_state().await?;
+### 基础设施对象
 
-    // 2. 获取实际状态
-    let current = self.get_current_state().await?;
+- `KinNode`：可调度的执行节点
+- `Namespace`：资源隔离边界
+- `AgentConfig` / `AgentSecret`：配置和敏感信息
 
-    // 3. 计算差异
-    let diff = self.compute_diff(&desired, &current);
+## AgentPod 的定位
 
-    // 4. 执行动作
-    for action in diff.actions {
-        self.execute_action(action).await?;
-    }
+AgentPod 不是容器语义里的“Pod 复制品”，而是一个 **共享上下文的 Agent 执行单元**。
 
-    // 5. 更新状态
-    self.update_status().await?;
+它适合表达：
 
-    Ok(())
-}
+- 一个主 Agent 带若干协作 Agent
+- 同一任务链路中的专家 Agent 组合
+- 需要共享 memory、工具和通信模式的一组 Agent
+
+## 调度与编排的分工
+
+这是这个系统最重要的设计点。
+
+### 编排解决什么
+
+- Agent 之间如何协作
+- 谁是 leader / worker / specialist / orchestrator
+- 共享什么 memory
+- 使用什么工具
+- 需要什么重启策略
+
+### 调度解决什么
+
+- 哪个节点有能力执行
+- 节点是否健康
+- 是否满足标签、污点和亲和性
+- 是否符合容量和 runtime 能力
+
+把这两件事拆开，系统会更清晰：
+
+- 编排层关注“语义和关系”
+- 调度层关注“资源和位置”
+
+## 当前控制循环
+
+```text
+AgentDeployment
+   ↓
+AgentReplicaSet
+   ↓
+AgentPod (Pending)
+   ↓  Scheduler 选择节点
+AgentPod (Bound)
+   ↓  Kinlet 执行
+AgentPod (Running)
+   ↓  Controller 收敛状态
+稳定运行 / 失败重试 / 滚动更新
 ```
 
-## 扩展点
+## 存储与一致性
 
-### 自定义调度器
+当前实现使用 etcd 作为状态中心：
 
-可以通过实现 `SchedulerPlugin` trait 来自定义调度逻辑：
+- 所有资源都有统一的 key 结构
+- 控制器和调度器通过 watch 监听变化
+- 状态变化通过更新资源对象写回 etcd
 
-```rust
-#[async_trait]
-pub trait SchedulerPlugin: Send + Sync {
-    /// 过滤节点
-    async fn filter(&self, pod: &AgentPod, node: &KinNode) -> bool;
+这种方式的好处是：
 
-    /// 评分节点
-    async fn score(&self, pod: &AgentPod, node: &KinNode) -> i64;
-}
-```
+- 实现清晰
+- 组件之间弱耦合
+- 便于扩展新的控制器或策略
 
-### 自定义控制器
+## 未来可扩展方向
 
-可以通过实现 `Controller` trait 来添加新的控制器：
+如果你要把它做成真正的 Agent 编排平台，建议下一步补齐：
 
-```rust
-#[async_trait]
-pub trait Controller: Send + Sync {
-    /// 资源类型
-    fn resource_type(&self) -> &str;
-
-    /// 调谐单个资源
-    async fn reconcile(&self, key: &str) -> Result<()>;
-}
-```
+- **Placement Policy**：放置策略、优先级、配额、抢占
+- **Runtime Policy**：不同 runtime 的能力声明与约束
+- **Observability**：事件、日志、指标、追踪
+- **Multi-tenancy**：RBAC、命名空间配额、审计

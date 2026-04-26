@@ -7,8 +7,8 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 
-use super::types::*;
 use super::traits::{AgentRuntime, AgentRuntimeFactory, AgentStream};
+use super::types::*;
 
 /// Code Runtime
 ///
@@ -108,7 +108,10 @@ impl AgentRuntime for CodeRuntime {
     }
 
     async fn create_agent(&self, request: AgentCreateRequest) -> Result<AgentCreateResponse> {
-        debug!("Creating Code agent: {}/{}", request.pod_name, request.agent_name);
+        debug!(
+            "Creating Code agent: {}/{}",
+            request.pod_name, request.agent_name
+        );
 
         let instance_id = self.generate_agent_id(&request.pod_name, &request.agent_name);
         let session_id = self.generate_session_id();
@@ -130,22 +133,33 @@ impl AgentRuntime for CodeRuntime {
         };
 
         // Store the agent
-        self.agents.write().await.insert(instance_id.clone(), instance);
+        self.agents
+            .write()
+            .await
+            .insert(instance_id.clone(), instance);
 
         self.update_metrics(|m| {
             m.total_agents_created += 1;
             m.active_agents += 1;
-        }).await;
+        })
+        .await;
 
         // Update status to running
-        self.agents.write().await
-            .get_mut(&instance_id)
-            .map(|a| {
-                a.status.phase = AgentRuntimePhase::Running;
-                a.status.message = Some("Agent is ready".to_string());
-            });
+        self.agents.write().await.get_mut(&instance_id).map(|a| {
+            a.status.phase = AgentRuntimePhase::Running;
+            a.status.message = Some("Agent is ready".to_string());
+        });
 
         debug!("Code agent created: {}", instance_id);
+
+        let status = self
+            .agents
+            .read()
+            .await
+            .get(&instance_id)
+            .unwrap()
+            .status
+            .clone();
 
         Ok(AgentCreateResponse {
             instance_id: AgentInstanceId {
@@ -153,7 +167,7 @@ impl AgentRuntime for CodeRuntime {
                 agent_name: request.agent_name,
                 runtime_instance_id: instance_id,
             },
-            status: self.agents.read().await.get(&instance_id).unwrap().status.clone(),
+            status,
         })
     }
 
@@ -165,7 +179,8 @@ impl AgentRuntime for CodeRuntime {
         // Get the agent
         let agent = {
             let agents = self.agents.read().await;
-            agents.get(&instance_id)
+            agents
+                .get(&instance_id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Agent {} not found", instance_id))?
         };
@@ -178,7 +193,10 @@ impl AgentRuntime for CodeRuntime {
         // For now, we simulate the response
 
         // Check if we have an API endpoint configured
-        let api_endpoint = self.config.api_endpoint.clone()
+        let api_endpoint = self
+            .config
+            .api_endpoint
+            .clone()
             .unwrap_or_else(|| "https://api.openai.com/v1/chat/completions".to_string());
 
         // Build the request payload
@@ -233,7 +251,14 @@ impl AgentRuntime for CodeRuntime {
         Ok(AgentExecuteResponse {
             output,
             finished: true,
-            status: self.agents.read().await.get(&instance_id).unwrap().status.clone(),
+            status: self
+                .agents
+                .read()
+                .await
+                .get(&instance_id)
+                .unwrap()
+                .status
+                .clone(),
         })
     }
 
@@ -241,15 +266,17 @@ impl AgentRuntime for CodeRuntime {
         // For Code Runtime, we simulate streaming
         let response = self.execute_agent(request.clone()).await?;
 
-        Ok(stream::once(async move {
-            Ok(AgentStreamEvent::Finished { result: response })
-        }).boxed())
+        Ok(
+            stream::once(async move { Ok(AgentStreamEvent::Finished { result: response }) })
+                .boxed(),
+        )
     }
 
     async fn get_agent_status(&self, instance_id: &AgentInstanceId) -> Result<AgentStatusResponse> {
         let agents = self.agents.read().await;
 
-        let agent = agents.get(&instance_id.runtime_instance_id)
+        let agent = agents
+            .get(&instance_id.runtime_instance_id)
             .ok_or_else(|| anyhow::anyhow!("Agent {} not found", instance_id.unique_id()))?;
 
         let mut metadata = HashMap::new();
@@ -279,7 +306,8 @@ impl AgentRuntime for CodeRuntime {
                 if m.active_agents > 0 {
                     m.active_agents -= 1;
                 }
-            }).await;
+            })
+            .await;
 
             Ok(AgentStopResponse {
                 success: true,
@@ -298,14 +326,19 @@ impl AgentRuntime for CodeRuntime {
 
         if let Some(agent) = agents.get(&instance_id.runtime_instance_id) {
             if agent.status.phase == AgentRuntimePhase::Running {
-                return Err(anyhow::anyhow!("Cannot delete running agent. Stop it first."));
+                return Err(anyhow::anyhow!(
+                    "Cannot delete running agent. Stop it first."
+                ));
             }
         }
 
         if agents.remove(&instance_id.runtime_instance_id).is_some() {
             Ok(())
         } else {
-            Err(anyhow::anyhow!("Agent {} not found", instance_id.unique_id()))
+            Err(anyhow::anyhow!(
+                "Agent {} not found",
+                instance_id.unique_id()
+            ))
         }
     }
 
@@ -324,7 +357,10 @@ impl AgentRuntime for CodeRuntime {
             },
             version: Some(self.version()),
             active_agents: active_count,
-            capacity_remaining: self.config.max_concurrent_agents.saturating_sub(active_count),
+            capacity_remaining: self
+                .config
+                .max_concurrent_agents
+                .saturating_sub(active_count),
         })
     }
 
@@ -358,13 +394,14 @@ impl AgentRuntime for CodeRuntime {
 
     async fn list_agents(&self) -> Result<Vec<AgentInstanceId>> {
         let agents = self.agents.read().await;
-        Ok(agents.iter().map(|(id, agent)| {
-            AgentInstanceId {
+        Ok(agents
+            .iter()
+            .map(|(id, agent)| AgentInstanceId {
                 pod_name: agent.id.split('@').nth(1).unwrap_or("unknown").to_string(),
                 agent_name: agent.id.split('@').nth(2).unwrap_or("unknown").to_string(),
                 runtime_instance_id: id.clone(),
-            }
-        }).collect())
+            })
+            .collect())
     }
 
     async fn update_agent_config(
@@ -384,7 +421,10 @@ impl AgentRuntime for CodeRuntime {
             }
             Ok(())
         } else {
-            Err(anyhow::anyhow!("Agent {} not found", instance_id.unique_id()))
+            Err(anyhow::anyhow!(
+                "Agent {} not found",
+                instance_id.unique_id()
+            ))
         }
     }
 }
@@ -404,7 +444,9 @@ impl AgentRuntimeFactory for CodeRuntimeFactory {
 
     fn validate_config(&self, config: &RuntimeConfig) -> Result<()> {
         if config.runtime_type != RuntimeType::Code {
-            return Err(anyhow::anyhow!("Invalid runtime type for Code Runtime Factory"));
+            return Err(anyhow::anyhow!(
+                "Invalid runtime type for Code Runtime Factory"
+            ));
         }
         Ok(())
     }

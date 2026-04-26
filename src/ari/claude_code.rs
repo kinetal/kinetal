@@ -6,11 +6,11 @@ use std::collections::HashMap;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tokio::time::{timeout, Duration};
-use tracing::{debug, info, warn, error};
+use tokio::time::{Duration, timeout};
+use tracing::{debug, error, info, warn};
 
-use super::types::*;
 use super::traits::{AgentRuntime, AgentRuntimeFactory, AgentStream};
+use super::types::*;
 
 /// Claude Code Runtime
 ///
@@ -29,7 +29,7 @@ struct ClaudeAgentInstance {
     id: String,
     status: AgentRuntimeStatus,
     created_at: i64,
-    process: Option<String>,  // PID as string
+    process: Option<String>, // PID as string
     workspace: String,
 }
 
@@ -52,18 +52,16 @@ impl ClaudeCodeRuntime {
     }
 
     fn get_binary_path(&self) -> String {
-        self.config.binary_path
-            .clone()
-            .unwrap_or_else(|| {
-                // Try to find claude code in PATH
-                if cfg!(target_os = "macos") {
-                    "/opt/homebrew/bin/claude".to_string()
-                } else if cfg!(target_os = "linux") {
-                    "/usr/local/bin/claude".to_string()
-                } else {
-                    "claude".to_string()
-                }
-            })
+        self.config.binary_path.clone().unwrap_or_else(|| {
+            // Try to find claude code in PATH
+            if cfg!(target_os = "macos") {
+                "/opt/homebrew/bin/claude".to_string()
+            } else if cfg!(target_os = "linux") {
+                "/usr/local/bin/claude".to_string()
+            } else {
+                "claude".to_string()
+            }
+        })
     }
 
     fn get_claude_version(&self) -> Result<String> {
@@ -80,7 +78,12 @@ impl ClaudeCodeRuntime {
     }
 
     fn generate_agent_id(&self, pod_name: &str, agent_name: &str) -> String {
-        format!("claude-code@{}@{}@{}", pod_name, agent_name, uuid::Uuid::new_v4())
+        format!(
+            "claude-code@{}@{}@{}",
+            pod_name,
+            agent_name,
+            uuid::Uuid::new_v4()
+        )
     }
 
     async fn update_metrics<F, R>(&self, update: F) -> R
@@ -95,7 +98,8 @@ impl ClaudeCodeRuntime {
         self.update_metrics(|m| {
             m.total_agents_created += 1;
             m.active_agents += 1;
-        }).await;
+        })
+        .await;
     }
 
     async fn increment_completed(&self) {
@@ -104,7 +108,8 @@ impl ClaudeCodeRuntime {
             if m.active_agents > 0 {
                 m.active_agents -= 1;
             }
-        }).await;
+        })
+        .await;
     }
 
     async fn increment_failed(&self) {
@@ -113,7 +118,8 @@ impl ClaudeCodeRuntime {
             if m.active_agents > 0 {
                 m.active_agents -= 1;
             }
-        }).await;
+        })
+        .await;
     }
 }
 
@@ -128,7 +134,8 @@ impl AgentRuntime for ClaudeCodeRuntime {
     }
 
     fn version(&self) -> String {
-        self.get_claude_version().unwrap_or_else(|_| "unknown".to_string())
+        self.get_claude_version()
+            .unwrap_or_else(|_| "unknown".to_string())
     }
 
     async fn initialize(&self) -> Result<()> {
@@ -140,13 +147,22 @@ impl AgentRuntime for ClaudeCodeRuntime {
         // Try to get version to verify binary works
         match self.get_claude_version() {
             Ok(version) => {
-                info!("Claude Code Runtime initialized successfully (version: {})", version);
+                info!(
+                    "Claude Code Runtime initialized successfully (version: {})",
+                    version
+                );
                 Ok(())
             }
             Err(e) => {
                 error!("Failed to initialize Claude Code Runtime: {:?}", e);
-                Err(anyhow::anyhow!("Claude Code binary not found or not working: {}", e))
-                    .context(format!("Ensure Claude Code is installed at {}", binary_path))
+                Err(anyhow::anyhow!(
+                    "Claude Code binary not found or not working: {}",
+                    e
+                ))
+                .context(format!(
+                    "Ensure Claude Code is installed at {}",
+                    binary_path
+                ))
             }
         }
     }
@@ -178,7 +194,10 @@ impl AgentRuntime for ClaudeCodeRuntime {
     }
 
     async fn create_agent(&self, request: AgentCreateRequest) -> Result<AgentCreateResponse> {
-        debug!("Creating Claude Code agent: {}/{}", request.pod_name, request.agent_name);
+        debug!(
+            "Creating Claude Code agent: {}/{}",
+            request.pod_name, request.agent_name
+        );
 
         let instance_id = self.generate_agent_id(&request.pod_name, &request.agent_name);
         let now = chrono::Utc::now().timestamp();
@@ -196,7 +215,9 @@ impl AgentRuntime for ClaudeCodeRuntime {
             },
             created_at: now,
             process: None,
-            workspace: request.runtime_config.working_dir
+            workspace: request
+                .runtime_config
+                .working_dir
                 .as_ref()
                 .and_then(|p| p.to_str())
                 .unwrap_or("/tmp")
@@ -204,18 +225,28 @@ impl AgentRuntime for ClaudeCodeRuntime {
         };
 
         // Store the agent
-        self.agents.write().await.insert(instance_id.clone(), instance);
+        self.agents
+            .write()
+            .await
+            .insert(instance_id.clone(), instance);
         self.increment_created().await;
 
         // Update status to running
-        self.agents.write().await
-            .get_mut(&instance_id)
-            .map(|a| {
-                a.status.phase = AgentRuntimePhase::Running;
-                a.status.message = Some("Agent is ready".to_string());
-            });
+        self.agents.write().await.get_mut(&instance_id).map(|a| {
+            a.status.phase = AgentRuntimePhase::Running;
+            a.status.message = Some("Agent is ready".to_string());
+        });
 
         debug!("Claude Code agent created: {}", instance_id);
+
+        let status = self
+            .agents
+            .read()
+            .await
+            .get(&instance_id)
+            .unwrap()
+            .status
+            .clone();
 
         Ok(AgentCreateResponse {
             instance_id: AgentInstanceId {
@@ -223,7 +254,7 @@ impl AgentRuntime for ClaudeCodeRuntime {
                 agent_name: request.agent_name,
                 runtime_instance_id: instance_id,
             },
-            status: self.agents.read().await.get(&instance_id).unwrap().status.clone(),
+            status,
         })
     }
 
@@ -235,7 +266,8 @@ impl AgentRuntime for ClaudeCodeRuntime {
         // Get the agent
         let agent = {
             let agents = self.agents.read().await;
-            agents.get(&instance_id)
+            agents
+                .get(&instance_id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Agent {} not found", instance_id))?
         };
@@ -253,7 +285,11 @@ impl AgentRuntime for ClaudeCodeRuntime {
         }
 
         // Add system prompt if provided
-        if let Some(prompt) = request.context.as_ref().and_then(|c| c.get("system_prompt")) {
+        if let Some(prompt) = request
+            .context
+            .as_ref()
+            .and_then(|c| c.get("system_prompt"))
+        {
             if let Some(prompt_str) = prompt.as_str() {
                 cmd.arg("--system-prompt").arg(prompt_str);
             }
@@ -278,12 +314,19 @@ impl AgentRuntime for ClaudeCodeRuntime {
         let timeout_duration = Duration::from_secs(self.config.operation_timeout_secs);
 
         // Execute with timeout
-        let output = timeout(timeout_duration, tokio::task::spawn_blocking(move || {
-            cmd.output()
-        })).await
-            .map_err(|_| anyhow::anyhow!("Agent execution timed out after {:?} seconds", timeout_duration.as_secs()))?
-            .map_err(|e| anyhow::anyhow!("Failed to spawn claude process: {}", e))?
-            .context("Failed to execute claude command")?;
+        let output = timeout(
+            timeout_duration,
+            tokio::task::spawn_blocking(move || cmd.output()),
+        )
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "Agent execution timed out after {:?} seconds",
+                timeout_duration.as_secs()
+            )
+        })?
+        .map_err(|e| anyhow::anyhow!("Failed to spawn claude process: {}", e))?
+        .context("Failed to execute claude command")?;
 
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -304,7 +347,14 @@ impl AgentRuntime for ClaudeCodeRuntime {
         let response = AgentExecuteResponse {
             output: if stdout.is_empty() { stderr } else { stdout },
             finished: true,
-            status: self.agents.read().await.get(&instance_id).unwrap().status.clone(),
+            status: self
+                .agents
+                .read()
+                .await
+                .get(&instance_id)
+                .unwrap()
+                .status
+                .clone(),
         };
 
         Ok(response)
@@ -314,15 +364,17 @@ impl AgentRuntime for ClaudeCodeRuntime {
         // For Claude Code CLI, true streaming is limited, but we can simulate it
         let response = self.execute_agent(request.clone()).await?;
 
-        Ok(stream::once(async move {
-            Ok(AgentStreamEvent::Finished { result: response })
-        }).boxed())
+        Ok(
+            stream::once(async move { Ok(AgentStreamEvent::Finished { result: response }) })
+                .boxed(),
+        )
     }
 
     async fn get_agent_status(&self, instance_id: &AgentInstanceId) -> Result<AgentStatusResponse> {
         let agents = self.agents.read().await;
 
-        let agent = agents.get(&instance_id.runtime_instance_id)
+        let agent = agents
+            .get(&instance_id.runtime_instance_id)
             .ok_or_else(|| anyhow::anyhow!("Agent {} not found", instance_id.unique_id()))?;
 
         let mut metadata = HashMap::new();
@@ -381,14 +433,19 @@ impl AgentRuntime for ClaudeCodeRuntime {
         // Ensure agent is stopped
         if let Some(agent) = agents.get(&instance_id.runtime_instance_id) {
             if agent.status.phase == AgentRuntimePhase::Running {
-                return Err(anyhow::anyhow!("Cannot delete running agent. Stop it first."));
+                return Err(anyhow::anyhow!(
+                    "Cannot delete running agent. Stop it first."
+                ));
             }
         }
 
         if agents.remove(&instance_id.runtime_instance_id).is_some() {
             Ok(())
         } else {
-            Err(anyhow::anyhow!("Agent {} not found", instance_id.unique_id()))
+            Err(anyhow::anyhow!(
+                "Agent {} not found",
+                instance_id.unique_id()
+            ))
         }
     }
 
@@ -407,7 +464,10 @@ impl AgentRuntime for ClaudeCodeRuntime {
             },
             version: Some(self.version()),
             active_agents: active_count,
-            capacity_remaining: self.config.max_concurrent_agents.saturating_sub(active_count),
+            capacity_remaining: self
+                .config
+                .max_concurrent_agents
+                .saturating_sub(active_count),
         })
     }
 
@@ -442,13 +502,14 @@ impl AgentRuntime for ClaudeCodeRuntime {
 
     async fn list_agents(&self) -> Result<Vec<AgentInstanceId>> {
         let agents = self.agents.read().await;
-        Ok(agents.iter().map(|(id, agent)| {
-            AgentInstanceId {
+        Ok(agents
+            .iter()
+            .map(|(id, agent)| AgentInstanceId {
                 pod_name: agent.id.split('@').nth(1).unwrap_or("unknown").to_string(),
                 agent_name: agent.id.split('@').nth(2).unwrap_or("unknown").to_string(),
                 runtime_instance_id: id.clone(),
-            }
-        }).collect())
+            })
+            .collect())
     }
 
     async fn update_agent_config(
@@ -470,7 +531,10 @@ impl AgentRuntime for ClaudeCodeRuntime {
             }
             Ok(())
         } else {
-            Err(anyhow::anyhow!("Agent {} not found", instance_id.unique_id()))
+            Err(anyhow::anyhow!(
+                "Agent {} not found",
+                instance_id.unique_id()
+            ))
         }
     }
 }
@@ -490,7 +554,9 @@ impl AgentRuntimeFactory for ClaudeCodeRuntimeFactory {
 
     fn validate_config(&self, config: &RuntimeConfig) -> Result<()> {
         if config.runtime_type != RuntimeType::ClaudeCode {
-            return Err(anyhow::anyhow!("Invalid runtime type for Claude Code Runtime Factory"));
+            return Err(anyhow::anyhow!(
+                "Invalid runtime type for Claude Code Runtime Factory"
+            ));
         }
         Ok(())
     }
@@ -502,8 +568,14 @@ mod tests {
 
     #[test]
     fn test_runtime_type_from_str() {
-        assert_eq!(RuntimeType::from_str("claude-code"), Some(RuntimeType::ClaudeCode));
-        assert_eq!(RuntimeType::from_str("claudecode"), Some(RuntimeType::ClaudeCode));
+        assert_eq!(
+            RuntimeType::from_str("claude-code"),
+            Some(RuntimeType::ClaudeCode)
+        );
+        assert_eq!(
+            RuntimeType::from_str("claudecode"),
+            Some(RuntimeType::ClaudeCode)
+        );
         assert_eq!(RuntimeType::from_str("unknown"), None);
     }
 

@@ -1,6 +1,6 @@
 use anyhow::Result;
-use std::fs;
 use serde_json::Value;
+use std::fs;
 
 pub async fn run(file: String, namespace: String, dry_run: bool) -> Result<()> {
     println!("Applying configuration from: {}", file);

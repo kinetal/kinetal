@@ -1,13 +1,14 @@
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use futures::stream::{self, StreamExt};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 
-use super::types::*;
 use super::traits::{AgentRuntime, AgentRuntimeFactory, AgentStream};
+use super::types::*;
 
 /// OpenClaw Runtime
 ///
@@ -51,25 +52,33 @@ impl OpenClawRuntime {
     }
 
     fn get_binary_path(&self) -> String {
-        self.config.binary_path
+        self.config
+            .binary_path
             .clone()
             .unwrap_or_else(|| "claw".to_string())
     }
 
     fn get_api_endpoint(&self) -> String {
-        self.config.api_endpoint
+        self.config
+            .api_endpoint
             .clone()
             .unwrap_or_else(|| "http://localhost:8080".to_string())
     }
 
     fn generate_agent_id(&self, pod_name: &str, agent_name: &str) -> String {
-        format!("openclaw@{}@{}@{}", pod_name, agent_name, uuid::Uuid::new_v4())
+        format!(
+            "openclaw@{}@{}@{}",
+            pod_name,
+            agent_name,
+            uuid::Uuid::new_v4()
+        )
     }
 
     fn generate_workspace_path(&self, pod_name: &str, agent_name: &str) -> String {
         format!(
             "{}/workspaces/{}/{}",
-            self.config.working_dir
+            self.config
+                .working_dir
                 .as_ref()
                 .and_then(|p| p.to_str())
                 .unwrap_or("/tmp/openclaw"),
@@ -96,14 +105,20 @@ impl OpenClawRuntime {
 
         match tokio::time::timeout(
             tokio::time::Duration::from_secs(5),
-            client.get(&endpoint).send()
-        ).await {
+            client.get(&endpoint).send(),
+        )
+        .await
+        {
             Ok(Ok(response)) => response.status().is_success(),
             _ => false,
         }
     }
 
-    async fn execute_via_api(&self, agent: &OpenClawAgentInstance, request: &AgentExecuteRequest) -> Result<String> {
+    async fn execute_via_api(
+        &self,
+        agent: &OpenClawAgentInstance,
+        request: &AgentExecuteRequest,
+    ) -> Result<String> {
         let client = reqwest::Client::new();
         let endpoint = format!("{}/api/v1/execute", self.get_api_endpoint());
 
@@ -116,21 +131,25 @@ impl OpenClawRuntime {
 
         let response = tokio::time::timeout(
             tokio::time::Duration::from_secs(self.config.operation_timeout_secs),
-            client
-                .post(&endpoint)
-                .json(&payload)
-                .send()
-        ).await
+            client.post(&endpoint).json(&payload).send(),
+        )
+        .await
         .map_err(|_| anyhow::anyhow!("OpenClaw API request timed out"))?
         .context("Failed to execute via OpenClaw API")?;
 
-        let result: serde_json::Value = response.json().await
+        let result: serde_json::Value = response
+            .json()
+            .await
             .context("Failed to parse OpenClaw API response")?;
 
         Ok(result["output"].as_str().unwrap_or("No output").to_string())
     }
 
-    async fn execute_via_binary(&self, agent: &OpenClawAgentInstance, request: &AgentExecuteRequest) -> Result<String> {
+    async fn execute_via_binary(
+        &self,
+        agent: &OpenClawAgentInstance,
+        request: &AgentExecuteRequest,
+    ) -> Result<String> {
         use std::process::Command;
 
         let config_path = format!("{}/agent.yaml", agent.workspace);
@@ -165,12 +184,7 @@ impl AgentRuntime for OpenClawRuntime {
     }
 
     fn version(&self) -> String {
-        // Try to get version from claw binary
-        if self.verify_claw_binary().await {
-            "1.0.0".to_string()
-        } else {
-            "unknown".to_string()
-        }
+        "1.0.0".to_string()
     }
 
     async fn initialize(&self) -> Result<()> {
@@ -216,14 +230,18 @@ impl AgentRuntime for OpenClawRuntime {
     }
 
     async fn create_agent(&self, request: AgentCreateRequest) -> Result<AgentCreateResponse> {
-        debug!("Creating OpenClaw agent: {}/{}", request.pod_name, request.agent_name);
+        debug!(
+            "Creating OpenClaw agent: {}/{}",
+            request.pod_name, request.agent_name
+        );
 
         let instance_id = self.generate_agent_id(&request.pod_name, &request.agent_name);
         let workspace = self.generate_workspace_path(&request.pod_name, &request.agent_name);
         let now = chrono::Utc::now().timestamp();
 
         // Create workspace directory
-        tokio::fs::create_dir_all(&workspace).await
+        tokio::fs::create_dir_all(&workspace)
+            .await
             .context(format!("Failed to create workspace: {}", workspace))?;
 
         // Prepare claw config from runtime_specific and request
@@ -250,10 +268,7 @@ impl AgentRuntime for OpenClawRuntime {
 
         // Add tool configs
         for tool in &request.tools {
-            claw_config.insert(
-                format!("tool_{}", tool.name),
-                tool.enabled.to_string(),
-            );
+            claw_config.insert(format!("tool_{}", tool.name), tool.enabled.to_string());
         }
 
         // Write config file
@@ -266,12 +281,22 @@ tools: {}
 memory: {}
 "#,
             request.agent_name,
-            request.llm_config.as_ref().map(|l| l.model.as_str()).unwrap_or("default"),
-            request.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(","),
+            request
+                .llm_config
+                .as_ref()
+                .map(|l| l.model.as_str())
+                .unwrap_or("default"),
+            request
+                .tools
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>()
+                .join(","),
             request.memory_config.is_some()
         );
 
-        tokio::fs::write(&config_path, config_content).await
+        tokio::fs::write(&config_path, config_content)
+            .await
             .context(format!("Failed to write config: {}", config_path))?;
 
         // Create agent instance
@@ -291,20 +316,22 @@ memory: {}
         };
 
         // Store the agent
-        self.agents.write().await.insert(instance_id.clone(), instance);
+        self.agents
+            .write()
+            .await
+            .insert(instance_id.clone(), instance);
 
         self.update_metrics(|m| {
             m.total_agents_created += 1;
             m.active_agents += 1;
-        }).await;
+        })
+        .await;
 
         // Update status to running
-        self.agents.write().await
-            .get_mut(&instance_id)
-            .map(|a| {
-                a.status.phase = AgentRuntimePhase::Running;
-                a.status.message = Some("Agent is ready".to_string());
-            });
+        self.agents.write().await.get_mut(&instance_id).map(|a| {
+            a.status.phase = AgentRuntimePhase::Running;
+            a.status.message = Some("Agent is ready".to_string());
+        });
 
         let instance_id_clone = instance_id.clone();
         debug!("OpenClaw agent created: {}", instance_id);
@@ -315,19 +342,30 @@ memory: {}
                 agent_name: request.agent_name,
                 runtime_instance_id: instance_id,
             },
-            status: self.agents.read().await.get(&instance_id_clone).unwrap().status.clone(),
+            status: self
+                .agents
+                .read()
+                .await
+                .get(&instance_id_clone)
+                .unwrap()
+                .status
+                .clone(),
         })
     }
 
     async fn execute_agent(&self, request: AgentExecuteRequest) -> Result<AgentExecuteResponse> {
-        debug!("Executing OpenClaw agent: {}", request.instance_id.unique_id());
+        debug!(
+            "Executing OpenClaw agent: {}",
+            request.instance_id.unique_id()
+        );
 
         let instance_id = request.instance_id.runtime_instance_id.clone();
 
         // Get the agent
         let agent = {
             let agents = self.agents.read().await;
-            agents.get(&instance_id)
+            agents
+                .get(&instance_id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Agent {} not found", instance_id))?
         };
@@ -364,7 +402,14 @@ memory: {}
         Ok(AgentExecuteResponse {
             output,
             finished: true,
-            status: self.agents.read().await.get(&instance_id).unwrap().status.clone(),
+            status: self
+                .agents
+                .read()
+                .await
+                .get(&instance_id)
+                .unwrap()
+                .status
+                .clone(),
         })
     }
 
@@ -375,7 +420,8 @@ memory: {}
         // Get the agent
         let agent = {
             let agents = self.agents.read().await;
-            agents.get(&instance_id)
+            agents
+                .get(&instance_id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Agent {} not found", instance_id))?
         };
@@ -383,15 +429,18 @@ memory: {}
         if !self.verify_claw_api().await {
             // Fall back to non-streaming
             let response = self.execute_agent(request).await?;
-            return Ok(stream::once(async move {
-                Ok(AgentStreamEvent::Finished { result: response })
-            }).boxed());
+            return Ok(stream::once(
+                async move { Ok(AgentStreamEvent::Finished { result: response }) },
+            )
+            .boxed());
         }
 
         // Stream via OpenClaw API
         let client = reqwest::Client::new();
         let endpoint = format!("{}/api/v1/execute/stream", self.get_api_endpoint());
         let workspace = agent.workspace.clone();
+        let agents = self.agents.clone();
+        let instance_id_for_status = instance_id.clone();
 
         let stream = async_stream::try_stream! {
             let payload = json!({
@@ -418,8 +467,8 @@ memory: {}
             }
 
             // Get final status
-            let agents = self.agents.read().await;
-            if let Some(agent) = agents.get(&instance_id) {
+            let agents = agents.read().await;
+            if let Some(agent) = agents.get(&instance_id_for_status) {
                 yield AgentStreamEvent::StatusUpdate { status: agent.status.clone() };
             }
         };
@@ -430,7 +479,8 @@ memory: {}
     async fn get_agent_status(&self, instance_id: &AgentInstanceId) -> Result<AgentStatusResponse> {
         let agents = self.agents.read().await;
 
-        let agent = agents.get(&instance_id.runtime_instance_id)
+        let agent = agents
+            .get(&instance_id.runtime_instance_id)
             .ok_or_else(|| anyhow::anyhow!("Agent {} not found", instance_id.unique_id()))?;
 
         let mut metadata = HashMap::new();
@@ -446,7 +496,10 @@ memory: {}
     }
 
     async fn stop_agent(&self, request: AgentStopRequest) -> Result<AgentStopResponse> {
-        debug!("Stopping OpenClaw agent: {}", request.instance_id.unique_id());
+        debug!(
+            "Stopping OpenClaw agent: {}",
+            request.instance_id.unique_id()
+        );
 
         let instance_id = request.instance_id.runtime_instance_id.clone();
         let mut agents = self.agents.write().await;
@@ -469,7 +522,8 @@ memory: {}
                 if m.active_agents > 0 {
                     m.active_agents -= 1;
                 }
-            }).await;
+            })
+            .await;
 
             Ok(AgentStopResponse {
                 success: true,
@@ -488,7 +542,9 @@ memory: {}
 
         if let Some(agent) = agents.get(&instance_id.runtime_instance_id) {
             if agent.status.phase == AgentRuntimePhase::Running {
-                return Err(anyhow::anyhow!("Cannot delete running agent. Stop it first."));
+                return Err(anyhow::anyhow!(
+                    "Cannot delete running agent. Stop it first."
+                ));
             }
 
             // Clean up workspace
@@ -503,7 +559,10 @@ memory: {}
         if agents.remove(&instance_id.runtime_instance_id).is_some() {
             Ok(())
         } else {
-            Err(anyhow::anyhow!("Agent {} not found", instance_id.unique_id()))
+            Err(anyhow::anyhow!(
+                "Agent {} not found",
+                instance_id.unique_id()
+            ))
         }
     }
 
@@ -519,11 +578,18 @@ memory: {}
             message: Some(format!(
                 "Binary: {}, API: {}",
                 if has_binary { "available" } else { "not found" },
-                if has_api { "available" } else { "not reachable" }
+                if has_api {
+                    "available"
+                } else {
+                    "not reachable"
+                }
             )),
             version: Some(self.version()),
             active_agents: active_count,
-            capacity_remaining: self.config.max_concurrent_agents.saturating_sub(active_count),
+            capacity_remaining: self
+                .config
+                .max_concurrent_agents
+                .saturating_sub(active_count),
         })
     }
 
@@ -559,13 +625,14 @@ memory: {}
 
     async fn list_agents(&self) -> Result<Vec<AgentInstanceId>> {
         let agents = self.agents.read().await;
-        Ok(agents.iter().map(|(id, agent)| {
-            AgentInstanceId {
+        Ok(agents
+            .iter()
+            .map(|(id, agent)| AgentInstanceId {
                 pod_name: agent.id.split('@').nth(1).unwrap_or("unknown").to_string(),
                 agent_name: agent.id.split('@').nth(2).unwrap_or("unknown").to_string(),
                 runtime_instance_id: id.clone(),
-            }
-        }).collect())
+            })
+            .collect())
     }
 
     async fn update_agent_config(
@@ -588,7 +655,10 @@ memory: {}
             }
             Ok(())
         } else {
-            Err(anyhow::anyhow!("Agent {} not found", instance_id.unique_id()))
+            Err(anyhow::anyhow!(
+                "Agent {} not found",
+                instance_id.unique_id()
+            ))
         }
     }
 }
@@ -608,7 +678,9 @@ impl AgentRuntimeFactory for OpenClawRuntimeFactory {
 
     fn validate_config(&self, config: &RuntimeConfig) -> Result<()> {
         if config.runtime_type != RuntimeType::OpenClaw {
-            return Err(anyhow::anyhow!("Invalid runtime type for OpenClaw Runtime Factory"));
+            return Err(anyhow::anyhow!(
+                "Invalid runtime type for OpenClaw Runtime Factory"
+            ));
         }
         Ok(())
     }

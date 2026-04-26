@@ -122,7 +122,10 @@ impl AgentInstanceId {
     }
 
     pub fn unique_id(&self) -> String {
-        format!("{}/{}@{}", self.pod_name, self.agent_name, self.runtime_instance_id)
+        format!(
+            "{}/{}@{}",
+            self.pod_name, self.agent_name, self.runtime_instance_id
+        )
     }
 }
 

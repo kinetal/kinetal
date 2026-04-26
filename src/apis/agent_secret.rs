@@ -1,6 +1,6 @@
+use super::meta::ObjectMeta;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use super::meta::ObjectMeta;
 
 /// AgentSecret holds sensitive configuration data for agents
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -13,7 +13,11 @@ pub struct AgentSecret {
 
 impl AgentSecret {
     pub fn new(metadata: ObjectMeta, data: BTreeMap<String, SecretValue>) -> Self {
-        Self { metadata, data, string_data: BTreeMap::new() }
+        Self {
+            metadata,
+            data,
+            string_data: BTreeMap::new(),
+        }
     }
 }
 
@@ -28,12 +32,14 @@ impl SecretValue {
     pub fn from_bytes(data: Vec<u8>) -> Self {
         use base64::{Engine as _, engine::general_purpose};
         Self {
-            data: general_purpose::STANDARD.encode(&data)
+            data: general_purpose::STANDARD.encode(&data),
         }
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
         use base64::{Engine as _, engine::general_purpose};
-        general_purpose::STANDARD.decode(&self.data).unwrap_or_default()
+        general_purpose::STANDARD
+            .decode(&self.data)
+            .unwrap_or_default()
     }
 }

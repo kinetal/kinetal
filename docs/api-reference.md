@@ -2,6 +2,8 @@
 
 本文档提供 Kinetal API 的详细参考。
 
+说明：本文中的字段名以序列化后的 `snake_case` 为准，和 YAML / JSON 配置保持一致。
+
 ## 认证
 
 所有 API 请求需要提供认证信息：
@@ -32,9 +34,9 @@ AgentPod 是 Kinetal 中最小的部署单元。
 |-----|------|-----|-----|
 | agents | Vec<AgentSpec> | 是 | Agent 配置列表 |
 | resources | ResourceRequirements | 否 | 资源请求和限制 |
-| nodeName | String | 否 | 调度到的节点名 |
-| nodeSelector | BTreeMap<String, String> | 否 | 节点选择器 |
-| restartPolicy | RestartPolicy | 否 | 重启策略（默认 Always） |
+| node_name | String | 否 | 调度到的节点名 |
+| node_selector | BTreeMap<String, String> | 否 | 节点选择器 |
+| restart_policy | RestartPolicy | 否 | 重启策略（默认 Always） |
 | communication | CommunicationMode | 否 | Agent 间通信模式 |
 | affinity | Affinity | 否 | 节点亲和性配置 |
 | tolerations | Vec<Toleration> | 否 | 容忍污点列表 |
@@ -46,10 +48,10 @@ AgentPod 是 Kinetal 中最小的部署单元。
 | name | String | 是 | Agent 名称（Pod 内唯一） |
 | image | String | 是 | Agent 镜像 |
 | role | AgentRole | 否 | Agent 角色（默认 Worker） |
-| systemPrompt | String | 否 | 系统提示词 |
+| system_prompt | String | 否 | 系统提示词 |
 | tools | Vec<ToolReference> | 否 | 工具列表 |
 | memory | MemoryConfig | 否 | 记忆配置 |
-| llmConfig | LlmConfig | 否 | LLM 配置 |
+| llm_config | LlmConfig | 否 | LLM 配置 |
 | env | BTreeMap<String, String> | 否 | 环境变量 |
 | resources | ResourceRequirements | 否 | 资源请求和限制 |
 
@@ -59,10 +61,10 @@ AgentPod 是 Kinetal 中最小的部署单元。
 |-----|------|-----|
 | phase | AgentPodPhase | Pod 阶段 |
 | conditions | Vec<AgentPodCondition> | 状态条件 |
-| agentStatuses | Vec<AgentStatus> | 各 Agent 状态 |
-| podIP | String | Pod IP |
-| nodeName | String | 调度的节点 |
-| startTime | i64 | 开始时间戳 |
+| agent_statuses | Vec<AgentStatus> | 各 Agent 状态 |
+| pod_ip | String | Pod IP |
+| node_name | String | 调度的节点 |
+| start_time | i64 | 开始时间戳 |
 | message | String | 状态消息 |
 
 ### AgentPodPhase
@@ -122,10 +124,10 @@ AgentDeployment 管理无状态 AgentPod 的部署。
 | selector | LabelSelector | 是 | 选择器 |
 | template | AgentPodTemplateSpec | 是 | Pod 模板 |
 | strategy | DeploymentStrategy | 否 | 更新策略 |
-| minReadySeconds | i32 | 否 | 最小就绪时间（秒） |
-| revisionHistoryLimit | Option<i32> | 否 | 保留历史版本数 |
+| min_ready_seconds | i32 | 否 | 最小就绪时间（秒） |
+| revision_history_limit | Option<i32> | 否 | 保留历史版本数 |
 | paused | bool | 否 | 是否暂停（默认 false） |
-| progressDeadlineSeconds | Option<i32> | 否 | 进度超时时间 |
+| progress_deadline_seconds | Option<i32> | 否 | 进度超时时间 |
 
 ### DeploymentStrategyType
 
@@ -138,8 +140,8 @@ AgentDeployment 管理无状态 AgentPod 的部署。
 
 | 字段 | 类型 | 说明 |
 |-----|------|-----|
-| maxUnavailable | Option<i32> | 最大不可用数 |
-| maxSurge | Option<i32> | 最大激增数 |
+| max_unavailable | Option<i32> | 最大不可用数 |
+| max_surge | Option<i32> | 最大激增数 |
 
 ## AgentReplicaSet
 
@@ -158,7 +160,7 @@ AgentReplicaSet 维护稳定的 AgentPod 副本集。
 | 字段 | 类型 | 必填 | 说明 |
 |-----|------|-----|-----|
 | replicas | i32 | 是 | 期望副本数 |
-| minReadySeconds | i32 | 否 | 最小就绪时间 |
+| min_ready_seconds | i32 | 否 | 最小就绪时间 |
 | selector | LabelSelector | 是 | 选择器 |
 | template | AgentPodTemplateSpec | 是 | Pod 模板 |
 
@@ -181,9 +183,9 @@ AgentService 定义 AgentPod 的访问策略。
 | type | ServiceType | 否 | 服务类型（默认 ClusterIP） |
 | ports | Vec<ServicePort> | 是 | 端口列表 |
 | selector | LabelSelector | 是 | 选择器 |
-| clusterIP | Option<String> | 否 | 集群 IP |
-| externalIPs | Vec<String> | 否 | 外部 IP 列表 |
-| sessionAffinity | Option<String> | 否 | 会话亲和性 |
+| cluster_ip | Option<String> | 否 | 集群 IP |
+| external_ips | Vec<String> | 否 | 外部 IP 列表 |
+| session_affinity | Option<String> | 否 | 会话亲和性 |
 
 ### ServiceType
 
@@ -201,8 +203,8 @@ AgentService 定义 AgentPod 的访问策略。
 | name | String | 是 | 端口名称 |
 | protocol | String | 否 | 协议（默认 TCP） |
 | port | i32 | 是 | 服务端口 |
-| targetPort | Option<i32> | 否 | 目标端口 |
-| nodePort | Option<i32> | 否 | 节点端口 |
+| target_port | Option<i32> | 否 | 目标端口 |
+| node_port | Option<i32> | 否 | 节点端口 |
 
 ## KinNode
 

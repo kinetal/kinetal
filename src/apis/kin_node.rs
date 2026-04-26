@@ -1,6 +1,6 @@
+use super::meta::ObjectMeta;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use super::meta::ObjectMeta;
 
 /// KinNode represents a machine running kinlet
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -13,7 +13,11 @@ pub struct KinNode {
 
 impl KinNode {
     pub fn new(metadata: ObjectMeta, spec: KinNodeSpec) -> Self {
-        Self { metadata, spec, status: None }
+        Self {
+            metadata,
+            spec,
+            status: None,
+        }
     }
 }
 
@@ -32,7 +36,9 @@ pub struct KinNodeSpec {
     pub labels: BTreeMap<String, String>,
 }
 
-fn default_unschedulable() -> bool { false }
+fn default_unschedulable() -> bool {
+    false
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Taint {

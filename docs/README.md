@@ -1,66 +1,38 @@
 # Kinetal 文档
 
-欢迎查阅 Kinetal 文档！
+Kinetal 的文档以“Agent 编排调度系统”为主线组织：先理解系统边界，再看资源模型、调度流程和执行层。
 
-## 文档目录
+## 推荐阅读顺序
 
-### 快速开始
-- [快速开始](./quickstart.md) - 快速搭建和运行 Kinetal
+1. [架构设计](./architecture.md) - 看清控制平面、调度平面和执行平面的关系
+2. [调度设计](./scheduling.md) - 理解 AgentPod 是如何被放置到节点上的
+3. [资源类型](./resources.md) - 了解 AgentPod、Deployment、KinNode 等资源
+4. [快速开始](./quickstart.md) - 跑通最小闭环
 
-### 核心概念
-- [架构设计](./architecture.md) - 系统架构和设计理念
-- [资源类型](./resources.md) - 所有资源类型详细说明
-- [调度策略](./scheduling.md) - AgentPod 调度机制
+## 核心文档
 
-### API 参考
-- [API 参考](./api-reference.md) - REST API 完整文档
-- [gRPC 协议](./grpc.md) - kinlet gRPC 接口说明
+- [架构设计](./architecture.md)
+- [调度设计](./scheduling.md)
+- [资源类型](./resources.md)
+- [API 参考](./api-reference.md)
+- [快速开始](./quickstart.md)
+- [监控和故障排查](./monitoring.md)
+- [安全最佳实践](./security.md)
+- [kinctl 使用指南](./kinctl-guide.md)
+- [示例：AgentPod](./examples/agentpod-examples.md)
+- [示例：Deployment](./examples/deployment-examples.md)
 
-### 示例
-- [AgentPod 示例](./examples/agentpod-examples.md) - 各种 AgentPod 配置
-- [Deployment 示例](./examples/deployment-examples.md) - 部署配置示例
-- [更多示例](./examples/) - 其他资源配置示例
+## 设计视角
 
-### 操作指南
-- [kinctl 使用指南](./kinctl-guide.md) - 命令行工具详细说明
-- [监控和故障排查](./monitoring.md) - 监控配置和常见问题排查
-- [安全最佳实践](./security.md) - 安全配置和最佳实践
+如果你把 Kinetal 当成“Agent 编排调度平台”，文档应该从下面四个问题展开：
 
-### 扩展开发
-- [开发指南](./development.md) - 参与 Kinetal 开发
-- [插件开发](./plugins.md) - 开发自定义调度器和控制器
-- [配置参考](./configuration.md) - 所有配置选项说明
+- **要编排什么**：Agent、AgentPod、Deployment、Service、Node
+- **怎么编排**：控制器持续调谐，形成期望状态
+- **怎么调度**：Scheduler 根据策略和节点能力做放置决策
+- **怎么执行**：Kinlet 在节点上运行 runtime 并汇报状态
 
-### 运维
-- [生产环境部署](./production.md) - 生产环境部署指南
-- [性能优化](./performance.md) - 性能调优建议
-- [备份与恢复](./backup.md) - etcd 数据备份和恢复
+## 贡献文档
 
-## 贡献指南
-
-欢迎为 Kinetal 文档做出贡献！请遵循以下步骤：
-
-1. Fork 项目仓库
-2. 创建文档更新分支
-3. 提交你的更改
-4. 发起 Pull Request
-
-文档使用 Markdown 格式，请确保：
-- 代码块使用正确的语法高亮
-- 使用相对路径链接其他文档
-- 保持清晰简洁的写作风格
-
-## 获取帮助
-
-如果你在使用过程中遇到问题：
-
-1. 查看 [故障排查](./monitoring.md) 文档
-2. 搜索 [GitHub Issues](https://github.com/kinetal/kinetal/issues)
-3. 创建新的 Issue 描述你的问题
-4. 加入 [社区讨论](https://github.com/kinetal/kinetal/discussions)
-
-## 版本说明
-
-当前版本：v0.1.0
-
-查看 [CHANGELOG](../CHANGELOG.md) 了解版本更新历史。
+- 保持术语统一：尽量使用“编排”“调度”“执行层”“控制平面”这些词
+- 区分“已实现”和“规划中”，避免把愿景写成既有能力
+- 示例配置尽量和代码中的字段名保持一致，优先使用 snake_case

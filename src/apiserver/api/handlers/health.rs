@@ -1,7 +1,7 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
     response::IntoResponse,
 };
 use serde::{Deserialize, Serialize};
@@ -25,11 +25,11 @@ pub struct HealthResponse {
 
 /// GET /health - Health check endpoint
 pub async fn health_check(State(state): State<Arc<ApiState>>) -> impl IntoResponse {
-    let etcd_connected = state.etcd_client.get::<serde_json::Value>(
-        "health",
-        "default",
-        "check",
-    ).await.is_ok();
+    let etcd_connected = state
+        .etcd_client
+        .get::<serde_json::Value>("health", "default", "check")
+        .await
+        .is_ok();
 
     let response = HealthResponse {
         status: "ok".to_string(),

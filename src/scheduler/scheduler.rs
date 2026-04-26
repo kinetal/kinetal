@@ -1,11 +1,11 @@
 use anyhow::Result;
-use tokio::time::{interval, Duration};
-use tracing::{info, debug, warn, error};
 use std::sync::Arc;
 use tokio::sync::RwLock;
+use tokio::time::{Duration, interval};
+use tracing::{debug, error, info, warn};
 
 use super::config::SchedulerConfig;
-use crate::{Client, AgentPod, AgentPodPhase, KinNode, KinNodePhase, ObjectMeta};
+use crate::{AgentPod, AgentPodPhase, Client, KinNode, KinNodePhase, ObjectMeta};
 
 /// Scheduler manages the scheduling of AgentPods to KinNodes
 pub struct Scheduler {
@@ -26,7 +26,10 @@ impl Scheduler {
     }
 
     pub async fn run(&self) -> Result<()> {
-        info!("Starting scheduler with scheduling interval: {}s", self.config.scheduling_interval_secs);
+        info!(
+            "Starting scheduler with scheduling interval: {}s",
+            self.config.scheduling_interval_secs
+        );
 
         let client = self.client.clone();
         let mut ticker = interval(Duration::from_secs(self.config.scheduling_interval_secs));
@@ -43,10 +46,12 @@ impl Scheduler {
         debug!("Scheduling pending pods");
 
         // Get all pending pods
-        let pods: Vec<AgentPod> = client.list("agentpods", "default").await?;
-        let pending_pods: Vec<&AgentPod> = pods.iter()
+        let pods: Vec<AgentPod> = client.list_all("agentpods").await?;
+        let pending_pods: Vec<&AgentPod> = pods
+            .iter()
             .filter(|p| {
-                p.status.as_ref()
+                p.status
+                    .as_ref()
                     .map(|s| s.phase == AgentPodPhase::Pending)
                     .unwrap_or(true)
             })
@@ -61,10 +66,12 @@ impl Scheduler {
         debug!("Found {} pending pods to schedule", pending_pods.len());
 
         // Get all healthy nodes
-        let nodes: Vec<KinNode> = client.list("kinnodes", "").await?;
-        let healthy_nodes: Vec<&KinNode> = nodes.iter()
+        let nodes: Vec<KinNode> = client.list_all("kinnodes").await?;
+        let healthy_nodes: Vec<&KinNode> = nodes
+            .iter()
             .filter(|n| {
-                n.status.as_ref()
+                n.status
+                    .as_ref()
                     .map(|s| s.phase == KinNodePhase::Running && !n.spec.unschedulable)
                     .unwrap_or(false)
             })
@@ -81,8 +88,10 @@ impl Scheduler {
         for pod in pending_pods {
             match Self::bind_pod_to_node(client, pod, &healthy_nodes).await {
                 Ok(node_name) => {
-                    info!("Successfully scheduled pod {} to node {}",
-                        pod.metadata.name, node_name);
+                    info!(
+                        "Successfully scheduled pod {} to node {}",
+                        pod.metadata.name, node_name
+                    );
                 }
                 Err(e) => {
                     warn!("Failed to schedule pod {}: {:?}", pod.metadata.name, e);
@@ -100,7 +109,9 @@ impl Scheduler {
         nodes: &[&KinNode],
     ) -> Result<String> {
         // Step 1: Filter nodes using predicates
-        let filtered_nodes: Vec<&&KinNode> = nodes.iter()
+        let filtered_nodes: Vec<&KinNode> = nodes
+            .iter()
+            .copied()
             .filter(|node| Self::predicates(pod, node))
             .collect();
 
@@ -109,8 +120,9 @@ impl Scheduler {
         }
 
         // Step 2: Score nodes using priorities
-        let mut scored_nodes: Vec<(&KinNode, i64)> = filtered_nodes.iter()
-            .map(|node| (***node, Self::priorities(pod, node)))
+        let mut scored_nodes: Vec<(&KinNode, i64)> = filtered_nodes
+            .iter()
+            .map(|node| (*node, Self::priorities(pod, node)))
             .collect();
 
         // Sort by score (highest first)
@@ -142,8 +154,9 @@ impl Scheduler {
         // Check taints and tolerations
         for taint in &node.spec.taints {
             let tolerates = pod.spec.tolerations.iter().any(|toleration| {
-                toleration.key == taint.key &&
-                (toleration.value.is_none() || toleration.value.as_deref() == Some(&taint.value))
+                toleration.key == taint.key
+                    && (toleration.value.is_none()
+                        || toleration.value.as_deref() == Some(&taint.value))
             });
             if !tolerates {
                 return false;
@@ -202,7 +215,12 @@ impl Scheduler {
             if let Some(ref requests) = resources.requests {
                 if requests.gpu.is_some() {
                     if let Some(ref status) = node.status {
-                        if status.capacity.as_ref().and_then(|c| c.gpu.as_ref()).is_some() {
+                        if status
+                            .capacity
+                            .as_ref()
+                            .and_then(|c| c.gpu.as_ref())
+                            .is_some()
+                        {
                             score += 20;
                         }
                     }

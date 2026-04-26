@@ -1,8 +1,8 @@
 use anyhow::Result;
 use tracing::info;
 
-use kinetal::kinlet::kinlet::Kinlet;
 use kinetal::kinlet::config::KinletConfig;
+use kinetal::kinlet::kinlet::Kinlet;
 
 #[tokio::main]
 async fn main() -> Result<()> {

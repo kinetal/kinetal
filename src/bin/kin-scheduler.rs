@@ -1,8 +1,8 @@
 use anyhow::Result;
 use tracing::info;
 
-use kinetal::scheduler::scheduler::Scheduler;
 use kinetal::scheduler::config::SchedulerConfig;
+use kinetal::scheduler::scheduler::Scheduler;
 
 #[tokio::main]
 async fn main() -> Result<()> {

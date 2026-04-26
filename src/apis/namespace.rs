@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
 use super::meta::ObjectMeta;
+use serde::{Deserialize, Serialize};
 
 /// Namespace provides a scope for names
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -13,7 +13,11 @@ pub struct Namespace {
 
 impl Namespace {
     pub fn new(metadata: ObjectMeta) -> Self {
-        Self { metadata, spec: None, status: None }
+        Self {
+            metadata,
+            spec: None,
+            status: None,
+        }
     }
 }
 

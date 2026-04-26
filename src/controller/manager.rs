@@ -1,9 +1,12 @@
-use anyhow::{Context, Result};
-use tokio::time::{interval, Duration};
-use tracing::{info, debug, warn, error};
+use anyhow::Result;
+use tokio::time::{Duration, interval};
+use tracing::{debug, error, info, warn};
 
 use super::config::ControllerConfig;
-use super::controllers::{deployment_controller::DeploymentController, replicaset_controller::ReplicaSetController};
+use super::controllers::{
+    deployment_controller::DeploymentController, replicaset_controller::ReplicaSetController,
+    workflow_controller::WorkflowController,
+};
 use crate::Client;
 
 /// ControllerManager manages all controllers and runs reconciliation loops
@@ -12,6 +15,7 @@ pub struct ControllerManager {
     client: Client,
     deployment_controller: DeploymentController,
     replicaset_controller: ReplicaSetController,
+    workflow_controller: WorkflowController,
 }
 
 impl ControllerManager {
@@ -23,11 +27,15 @@ impl ControllerManager {
             client: client.clone(),
             deployment_controller: DeploymentController::new(client.clone()),
             replicaset_controller: ReplicaSetController::new(client.clone()),
+            workflow_controller: WorkflowController::new(client.clone()),
         })
     }
 
     pub async fn run(&mut self) -> Result<()> {
-        info!("Starting controller reconciliation loop (interval: {}s)", self.config.reconcile_interval_secs);
+        info!(
+            "Starting controller reconciliation loop (interval: {}s)",
+            self.config.reconcile_interval_secs
+        );
 
         let mut ticker = interval(Duration::from_secs(self.config.reconcile_interval_secs));
 
@@ -47,6 +55,11 @@ impl ControllerManager {
             warn!("Failed to reconcile deployments: {:?}", e);
         }
 
+        // Reconcile workflows
+        if let Err(e) = self.workflow_controller.reconcile_all().await {
+            warn!("Failed to reconcile workflows: {:?}", e);
+        }
+
         // Reconcile replica sets
         if let Err(e) = self.replicaset_controller.reconcile_all().await {
             warn!("Failed to reconcile replica sets: {:?}", e);
@@ -62,16 +75,23 @@ impl ControllerManager {
     async fn reconcile_pods(&self) -> Result<()> {
         use crate::{AgentPod, AgentPodPhase};
 
-        let pods: Vec<AgentPod> = self.client.list("agentpods", "default").await?;
+        let pods: Vec<AgentPod> = self.client.list_all("agentpods").await?;
 
         for pod in pods {
             // Update pod status based on conditions
             if let Some(ref status) = pod.status {
                 // Check if all agents are ready
-                let all_agents_ready = status.agent_statuses.iter()
+                let all_agents_ready = status
+                    .agent_statuses
+                    .iter()
                     .all(|a| a.ready.unwrap_or(false));
 
-                let new_phase = if all_agents_ready {
+                let new_phase = if matches!(
+                    status.phase,
+                    AgentPodPhase::Succeeded | AgentPodPhase::Failed | AgentPodPhase::Terminated
+                ) {
+                    status.phase
+                } else if all_agents_ready {
                     AgentPodPhase::Running
                 } else {
                     AgentPodPhase::Pending

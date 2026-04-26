@@ -2,7 +2,7 @@ use etcd_client::{Client as EtcdClient, ConnectOptions};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tracing::{info, debug};
+use tracing::{debug, info};
 
 use crate::constants::*;
 use crate::error::{Error, Result};
@@ -36,8 +36,9 @@ impl Client {
 
     /// Create a new client with specified endpoints
     pub async fn with_endpoints(endpoints: Vec<String>) -> Result<Self> {
-        let client_opts = ConnectOptions::new()
-            .with_connect_timeout(std::time::Duration::from_secs(etcd::DEFAULT_CONNECTION_TIMEOUT_SECS));
+        let client_opts = ConnectOptions::new().with_connect_timeout(
+            std::time::Duration::from_secs(etcd::DEFAULT_CONNECTION_TIMEOUT_SECS),
+        );
 
         let etcd = EtcdClient::connect(&endpoints, Some(client_opts))
             .await
@@ -66,15 +67,18 @@ impl Client {
         self.reconnect().await?;
 
         let guard = self.etcd.read().await;
-        guard.clone().ok_or_else(|| Error::Internal("Failed to establish etcd connection".into()))
+        guard
+            .clone()
+            .ok_or_else(|| Error::Internal("Failed to establish etcd connection".into()))
     }
 
     /// Reconnect to etcd
     async fn reconnect(&self) -> Result<()> {
         let mut guard = self.etcd.write().await;
 
-        let client_opts = ConnectOptions::new()
-            .with_connect_timeout(std::time::Duration::from_secs(etcd::DEFAULT_CONNECTION_TIMEOUT_SECS));
+        let client_opts = ConnectOptions::new().with_connect_timeout(
+            std::time::Duration::from_secs(etcd::DEFAULT_CONNECTION_TIMEOUT_SECS),
+        );
 
         let etcd = EtcdClient::connect(&self.endpoints, Some(client_opts))
             .await
@@ -93,7 +97,7 @@ impl Client {
         name: &str,
     ) -> Result<T> {
         let key = format!("{}/{}/{}/{}", ETCD_PREFIX, resource_type, namespace, name);
-        let client = self.get_client().await?;
+        let mut client = self.get_client().await?;
         let resp = client.get(key.clone(), None).await.map_err(Error::Etcd)?;
 
         let kv = resp.kvs().first().ok_or_else(|| Error::NotFound(key))?;
@@ -107,7 +111,7 @@ impl Client {
         namespace: &str,
     ) -> Result<Vec<T>> {
         let prefix = format!("{}/{}/{}", ETCD_PREFIX, resource_type, namespace);
-        let client = self.get_client().await?;
+        let mut client = self.get_client().await?;
         let resp = client
             .get(prefix, Some(etcd_client::GetOptions::new().with_prefix()))
             .await
@@ -129,7 +133,7 @@ impl Client {
         resource_type: &str,
     ) -> Result<Vec<T>> {
         let prefix = format!("{}/{}", ETCD_PREFIX, resource_type);
-        let client = self.get_client().await?;
+        let mut client = self.get_client().await?;
         let resp = client
             .get(prefix, Some(etcd_client::GetOptions::new().with_prefix()))
             .await
@@ -149,7 +153,7 @@ impl Client {
     pub async fn create<T: Serialize>(&self, resource_type: &str, resource: &T) -> Result<()> {
         let key = self.get_resource_key(resource_type, resource)?;
         let value = serde_json::to_vec(resource).map_err(Error::Serde)?;
-        let client = self.get_client().await?;
+        let mut client = self.get_client().await?;
 
         client.put(key, value, None).await.map_err(Error::Etcd)?;
 
@@ -160,7 +164,7 @@ impl Client {
     pub async fn update<T: Serialize>(&self, resource_type: &str, resource: &T) -> Result<()> {
         let key = self.get_resource_key(resource_type, resource)?;
         let value = serde_json::to_vec(resource).map_err(Error::Serde)?;
-        let client = self.get_client().await?;
+        let mut client = self.get_client().await?;
 
         client.put(key, value, None).await.map_err(Error::Etcd)?;
 
@@ -170,7 +174,7 @@ impl Client {
     /// Delete a resource by name
     pub async fn delete(&self, resource_type: &str, namespace: &str, name: &str) -> Result<()> {
         let key = format!("{}/{}/{}/{}", ETCD_PREFIX, resource_type, namespace, name);
-        let client = self.get_client().await?;
+        let mut client = self.get_client().await?;
 
         client.delete(key, None).await.map_err(Error::Etcd)?;
 
@@ -183,6 +187,12 @@ impl Client {
         WatchStream::new(prefix, self.endpoints.clone())
     }
 
+    /// Create a watch stream across all namespaces for a resource type
+    pub async fn watch_all(&self, resource_type: &str) -> WatchStream {
+        let prefix = format!("{}/{}", ETCD_PREFIX, resource_type);
+        WatchStream::new(prefix, self.endpoints.clone())
+    }
+
     /// Get the etcd endpoints this client is configured with
     pub fn endpoints(&self) -> Vec<String> {
         self.endpoints.clone()
@@ -190,17 +200,24 @@ impl Client {
 
     fn get_resource_key<T: Serialize>(&self, resource_type: &str, resource: &T) -> Result<String> {
         let value = serde_json::to_value(resource)?;
-        let meta = value.get("metadata").ok_or_else(|| Error::Internal("Missing metadata".into()))?;
+        let meta = value
+            .get("metadata")
+            .ok_or_else(|| Error::Internal("Missing metadata".into()))?;
 
-        let name = meta.get("name")
+        let name = meta
+            .get("name")
             .and_then(|v| v.as_str())
             .ok_or_else(|| Error::Internal("Missing metadata.name".into()))?;
 
-        let namespace = meta.get("namespace")
+        let namespace = meta
+            .get("namespace")
             .and_then(|v| v.as_str())
             .unwrap_or(DEFAULT_NAMESPACE);
 
-        Ok(format!("{}/{}/{}/{}", ETCD_PREFIX, resource_type, namespace, name))
+        Ok(format!(
+            "{}/{}/{}/{}",
+            ETCD_PREFIX, resource_type, namespace, name
+        ))
     }
 }
 

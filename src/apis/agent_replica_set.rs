@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
-use super::meta::{ObjectMeta, LabelSelector};
 use super::agent_deployment::AgentPodTemplateSpec;
+use super::meta::{LabelSelector, ObjectMeta};
+use serde::{Deserialize, Serialize};
 
 /// AgentReplicaSet maintains a stable set of replica AgentPods
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -13,7 +13,11 @@ pub struct AgentReplicaSet {
 
 impl AgentReplicaSet {
     pub fn new(metadata: ObjectMeta, spec: AgentReplicaSetSpec) -> Self {
-        Self { metadata, spec, status: None }
+        Self {
+            metadata,
+            spec,
+            status: None,
+        }
     }
 }
 

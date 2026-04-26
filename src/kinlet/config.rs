@@ -1,8 +1,8 @@
+use crate::ari::{RuntimeConfig, RuntimeType};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::IpAddr;
-use crate::ari::{RuntimeConfig, RuntimeType};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KinletConfig {
@@ -47,7 +47,8 @@ impl KinletConfig {
             .add_source(config::Environment::with_prefix("KINLET"))
             .build()?;
 
-        settings.try_deserialize()
+        settings
+            .try_deserialize()
             .map_err(|e| anyhow::anyhow!("Failed to parse config: {}", e))
     }
 }

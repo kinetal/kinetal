@@ -2,19 +2,20 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tracing::{info, debug, warn, error};
+use tracing::{debug, error, info, warn};
 
+use crate::constants::defaults;
 use crate::{
-    apis::agent_pod::{AgentPod, AgentPodPhase, AgentSpec, AgentPhase, AgentPodStatus, AgentStatus},
     ObjectMeta,
+    apis::agent_pod::{
+        AgentPhase, AgentPod, AgentPodPhase, AgentPodStatus, AgentSpec, AgentStatus,
+    },
     ari::{
-        AgentInstanceId, RuntimeService, RuntimeType,
-        RuntimeConfig, AgentCreateRequest, ToolConfig, MemoryConfig, LlmConfig,
-        AgentRuntimePhase, AgentStopRequest, AgentExecuteRequest, AgentExecuteResponse,
-        AgentStreamEvent,
+        AgentCreateRequest, AgentExecuteRequest, AgentExecuteResponse, AgentInstanceId,
+        AgentRuntimePhase, AgentStopRequest, AgentStreamEvent, LlmConfig, MemoryConfig,
+        RuntimeConfig, RuntimeService, RuntimeType, ToolConfig,
     },
 };
-use crate::constants::defaults;
 
 /// AgentManager manages the lifecycle of AI agents on a node using ARI
 #[derive(Clone)]
@@ -48,7 +49,10 @@ impl AgentManager {
 
     /// Start a pod by creating all its agents using ARI
     pub async fn start_pod(&self, pod: &AgentPod) -> Result<()> {
-        info!("Starting pod with {} agents using ARI", pod.spec.agents.len());
+        info!(
+            "Starting pod with {} agents using ARI",
+            pod.spec.agents.len()
+        );
 
         let mut agent_instances = self.agent_instances.write().await;
 
@@ -57,7 +61,9 @@ impl AgentManager {
         if current_count + pod.spec.agents.len() as i32 > self.max_agents {
             return Err(anyhow::anyhow!(
                 "Not enough agent capacity. Current: {}, Required: {}, Max: {}",
-                current_count, pod.spec.agents.len(), self.max_agents
+                current_count,
+                pod.spec.agents.len(),
+                self.max_agents
             ));
         }
 
@@ -70,14 +76,16 @@ impl AgentManager {
                 .unwrap_or_else(|| self.runtime_service.default_runtime());
 
             // Create ARI request
-            let runtime_config = self.build_runtime_config(runtime_type, agent_spec, pod).await?;
+            let runtime_config = self
+                .build_runtime_config(runtime_type, agent_spec, pod)
+                .await?;
 
             let create_request = AgentCreateRequest {
                 pod_name: pod.metadata.name.clone(),
                 agent_name: agent_spec.name.clone(),
                 runtime_config,
                 system_prompt: agent_spec.system_prompt.clone(),
-                env: agent_spec.env.clone(),
+                env: agent_spec.env.clone().into_iter().collect(),
                 tools: self.build_tool_configs(agent_spec),
                 memory_config: self.build_memory_config(agent_spec),
                 llm_config: self.build_llm_config(agent_spec),
@@ -88,7 +96,10 @@ impl AgentManager {
             match self.runtime_service.create_agent(create_request).await {
                 Ok(response) => {
                     let instance_id = response.instance_id.clone();
-                    debug!("Created ARI agent instance: {}", response.instance_id.unique_id());
+                    debug!(
+                        "Created ARI agent instance: {}",
+                        response.instance_id.unique_id()
+                    );
 
                     let agent_instance = AgentInstance {
                         pod_name: pod.metadata.name.clone(),
@@ -96,15 +107,24 @@ impl AgentManager {
                         spec: agent_spec.clone(),
                         instance_id,
                         phase: Self::ari_phase_to_agent_phase(response.status.phase),
-                        started_at: response.status.started_at.unwrap_or(chrono::Utc::now().timestamp()),
+                        started_at: response
+                            .status
+                            .started_at
+                            .unwrap_or(chrono::Utc::now().timestamp()),
                         last_activity: None,
                     };
 
                     agent_instances.insert(agent_key, agent_instance);
-                    info!("Started agent {} in pod {} using ARI", agent_spec.name, pod.metadata.name);
+                    info!(
+                        "Started agent {} in pod {} using ARI",
+                        agent_spec.name, pod.metadata.name
+                    );
                 }
                 Err(e) => {
-                    error!("Failed to create agent {} via ARI: {:?}", agent_spec.name, e);
+                    error!(
+                        "Failed to create agent {} via ARI: {:?}",
+                        agent_spec.name, e
+                    );
                     return Err(e.context(format!("Failed to create agent {}", agent_spec.name)));
                 }
             }
@@ -138,7 +158,11 @@ impl AgentManager {
                 }
 
                 // Delete agent via ARI
-                if let Err(e) = self.runtime_service.delete_agent(&instance.instance_id).await {
+                if let Err(e) = self
+                    .runtime_service
+                    .delete_agent(&instance.instance_id)
+                    .await
+                {
                     warn!("Failed to delete agent {} via ARI: {:?}", agent_key, e);
                 }
             }
@@ -150,11 +174,17 @@ impl AgentManager {
     }
 
     /// Execute a task on an agent
-    pub async fn execute_agent(&self, pod_name: &str, agent_name: &str, input: &str) -> Result<AgentExecuteResponse> {
+    pub async fn execute_agent(
+        &self,
+        pod_name: &str,
+        agent_name: &str,
+        input: &str,
+    ) -> Result<AgentExecuteResponse> {
         let agent_key = format!("{}/{}", pod_name, agent_name);
         let agent_instances = self.agent_instances.read().await;
 
-        let instance = agent_instances.get(&agent_key)
+        let instance = agent_instances
+            .get(&agent_key)
             .ok_or_else(|| anyhow::anyhow!("Agent {} not found", agent_key))?;
 
         let execute_request = AgentExecuteRequest {
@@ -168,11 +198,17 @@ impl AgentManager {
     }
 
     /// Execute a task on an agent with streaming
-    pub async fn execute_agent_stream(&self, pod_name: &str, agent_name: &str, input: &str) -> Result<impl futures::Stream<Item = Result<AgentStreamEvent>>> {
+    pub async fn execute_agent_stream(
+        &self,
+        pod_name: &str,
+        agent_name: &str,
+        input: &str,
+    ) -> Result<impl futures::Stream<Item = Result<AgentStreamEvent>>> {
         let agent_key = format!("{}/{}", pod_name, agent_name);
         let agent_instances = self.agent_instances.read().await;
 
-        let instance = agent_instances.get(&agent_key)
+        let instance = agent_instances
+            .get(&agent_key)
             .ok_or_else(|| anyhow::anyhow!("Agent {} not found", agent_key))?;
 
         let execute_request = AgentExecuteRequest {
@@ -182,11 +218,19 @@ impl AgentManager {
             stream: true,
         };
 
-        self.runtime_service.execute_agent_stream(execute_request).await
+        self.runtime_service
+            .execute_agent_stream(execute_request)
+            .await
     }
 
     /// Update agent status based on ARI runtime
-    pub async fn update_agent_status(&self, pod_name: &str, agent_name: &str, phase: AgentPhase, message: Option<String>) -> Result<()> {
+    pub async fn update_agent_status(
+        &self,
+        pod_name: &str,
+        agent_name: &str,
+        phase: AgentPhase,
+        message: Option<String>,
+    ) -> Result<()> {
         let agent_key = format!("{}/{}", pod_name, agent_name);
         let mut agent_instances = self.agent_instances.write().await;
 
@@ -205,7 +249,11 @@ impl AgentManager {
         let agent_instances = self.agent_instances.read().await;
 
         if let Some(instance) = agent_instances.get(&agent_key) {
-            match self.runtime_service.get_agent_status(&instance.instance_id).await {
+            match self
+                .runtime_service
+                .get_agent_status(&instance.instance_id)
+                .await
+            {
                 Ok(status) => {
                     drop(agent_instances);
                     let mut agent_instances = self.agent_instances.write().await;
@@ -236,21 +284,25 @@ impl AgentManager {
 
             // Try to get fresh status from ARI
             let (phase, message, last_activity) = if let Some(instance) = agent_instance {
-                if let Ok(status) = self.runtime_service.get_agent_status(&instance.instance_id).await {
+                if let Ok(status) = self
+                    .runtime_service
+                    .get_agent_status(&instance.instance_id)
+                    .await
+                {
                     (
                         Self::ari_phase_to_agent_phase(status.status.phase),
                         status.status.message,
                         status.status.finished_at.or(Some(instance.started_at)),
                     )
                 } else {
-                    (
-                        instance.phase,
-                        None,
-                        Some(instance.started_at),
-                    )
+                    (instance.phase, None, Some(instance.started_at))
                 }
             } else {
-                (AgentPhase::Pending, Some("Agent not started".to_string()), None)
+                (
+                    AgentPhase::Pending,
+                    Some("Agent not started".to_string()),
+                    None,
+                )
             };
 
             let status = AgentStatus {
@@ -303,18 +355,27 @@ impl AgentManager {
         None
     }
 
-    async fn build_runtime_config(&self, runtime_type: RuntimeType, agent_spec: &AgentSpec, pod: &AgentPod) -> Result<RuntimeConfig> {
+    async fn build_runtime_config(
+        &self,
+        runtime_type: RuntimeType,
+        agent_spec: &AgentSpec,
+        pod: &AgentPod,
+    ) -> Result<RuntimeConfig> {
         let config = RuntimeConfig {
             runtime_type,
             binary_path: None,  // Use default binary paths
-            api_endpoint: None,  // Use default API endpoints
+            api_endpoint: None, // Use default API endpoints
             api_key: None,      // Should be configured in secrets/env
             model: agent_spec.llm_config.as_ref().map(|c| c.model.clone()),
             max_concurrent_agents: self.max_agents as usize,
             operation_timeout_secs: defaults::DEFAULT_ACTIVE_DEADLINE_SECONDS as u64,
             runtime_specific: HashMap::new(),
-            working_dir: Some(format!("/tmp/kinetal/{}/{}", pod.metadata.name, agent_spec.name).into()),
-            memory_limit_mb: agent_spec.resources.as_ref()
+            working_dir: Some(
+                format!("/tmp/kinetal/{}/{}", pod.metadata.name, agent_spec.name).into(),
+            ),
+            memory_limit_mb: agent_spec
+                .resources
+                .as_ref()
                 .and_then(|r| r.requests.as_ref())
                 .and_then(|l| l.memory.as_ref())
                 .and_then(|s| s.strip_suffix("Mi"))
@@ -326,19 +387,27 @@ impl AgentManager {
     }
 
     fn build_tool_configs(&self, agent_spec: &AgentSpec) -> Vec<ToolConfig> {
-        agent_spec.tools.iter().map(|t| ToolConfig {
-            name: t.name.clone(),
-            tool_type: format!("{:?}", t.tool_type).to_lowercase(),
-            enabled: true,
-            config: t.config.clone(),
-        }).collect()
+        agent_spec
+            .tools
+            .iter()
+            .map(|t| ToolConfig {
+                name: t.name.clone(),
+                tool_type: format!("{:?}", t.tool_type).to_lowercase(),
+                enabled: true,
+                config: t.config.clone().unwrap_or_default().into_iter().collect(),
+            })
+            .collect()
     }
 
     fn build_memory_config(&self, agent_spec: &AgentSpec) -> Option<MemoryConfig> {
         agent_spec.memory.as_ref().map(|m| MemoryConfig {
             max_entries: m.max_entries,
             retention_seconds: m.retention_seconds,
-            persist: matches!(m.memory_type, crate::ari::types::MemoryType::LongTerm | crate::ari::types::MemoryType::VectorStore),
+            persist: matches!(
+                m.memory_type,
+                crate::apis::agent_pod::MemoryType::LongTerm
+                    | crate::apis::agent_pod::MemoryType::VectorStore
+            ),
         })
     }
 

@@ -1,7 +1,7 @@
+use super::agent_pod::AgentPodSpec;
+use super::meta::{LabelSelector, ObjectMeta};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use super::meta::{ObjectMeta, LabelSelector};
-use super::agent_pod::AgentPodSpec;
 use std::fmt;
 
 /// AgentDeployment manages a set of AgentPods with declarative updates.
@@ -19,7 +19,11 @@ pub struct AgentDeployment {
 
 impl AgentDeployment {
     pub fn new(metadata: ObjectMeta, spec: AgentDeploymentSpec) -> Self {
-        Self { metadata, spec, status: None }
+        Self {
+            metadata,
+            spec,
+            status: None,
+        }
     }
 
     /// Check if deployment is paused
@@ -29,7 +33,10 @@ impl AgentDeployment {
 
     /// Check if deployment is rolling out
     pub fn is_rolling(&self) -> bool {
-        matches!(self.spec.strategy.strategy_type, DeploymentStrategyType::RollingUpdate)
+        matches!(
+            self.spec.strategy.strategy_type,
+            DeploymentStrategyType::RollingUpdate
+        )
     }
 
     /// Get max unavailable from strategy

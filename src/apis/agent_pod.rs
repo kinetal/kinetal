@@ -1,8 +1,8 @@
+use super::meta::ObjectMeta;
+use crate::constants::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use super::meta::ObjectMeta;
-use crate::constants::*;
 
 /// AgentPod represents a set of agents that share context and execute together.
 /// Similar to Kubernetes Pods, AgentPods are the smallest deployable units in Kinetal.
@@ -16,12 +16,22 @@ pub struct AgentPod {
 
 impl AgentPod {
     pub fn new(metadata: ObjectMeta, spec: AgentPodSpec) -> Self {
-        Self { metadata, spec, status: None }
+        Self {
+            metadata,
+            spec,
+            status: None,
+        }
     }
 
     /// Generate the etcd key for this pod
     pub fn key(&self) -> String {
-        format!("{}/{}/{}/{}", ETCD_PREFIX, resource_types::AGENT_POD, self.metadata.namespace, self.metadata.name)
+        format!(
+            "{}/{}/{}/{}",
+            ETCD_PREFIX,
+            resource_types::AGENT_POD,
+            self.metadata.namespace,
+            self.metadata.name
+        )
     }
 
     /// Get the UID of this pod
@@ -46,7 +56,11 @@ impl AgentPod {
     pub fn is_ready(&self) -> bool {
         self.status
             .as_ref()
-            .and_then(|s| s.conditions.iter().find(|c| matches!(c.condition_type, AgentPodConditionType::Ready)))
+            .and_then(|s| {
+                s.conditions
+                    .iter()
+                    .find(|c| matches!(c.condition_type, AgentPodConditionType::Ready))
+            })
             .map(|c| c.status == ConditionStatus::True)
             .unwrap_or(false)
     }
@@ -87,8 +101,12 @@ impl fmt::Display for AgentPod {
         write!(
             f,
             "AgentPod[{}/{} phase={:?}]",
-            self.metadata.namespace, self.metadata.name,
-            self.status.as_ref().map(|s| s.phase).unwrap_or(AgentPodPhase::Pending)
+            self.metadata.namespace,
+            self.metadata.name,
+            self.status
+                .as_ref()
+                .map(|s| s.phase)
+                .unwrap_or(AgentPodPhase::Pending)
         )
     }
 }

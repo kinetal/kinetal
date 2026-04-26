@@ -1,6 +1,6 @@
+use crate::constants::scheduler;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use crate::constants::scheduler;
 
 /// Configuration for the kin-scheduler component
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,7 +31,8 @@ impl SchedulerConfig {
             .add_source(config::Environment::with_prefix("KIN_SCHEDULER"))
             .build()?;
 
-        settings.try_deserialize()
+        settings
+            .try_deserialize()
             .map_err(|e| anyhow::anyhow!("Failed to parse config: {}", e))
     }
 }

@@ -1,9 +1,11 @@
 use anyhow::{Context, Result};
-use tracing::{info, debug, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use crate::{Client, AgentReplicaSet, AgentReplicaSetSpec, AgentReplicaSetStatus, AgentPod,
-           AgentPodStatus, AgentPodPhase, ObjectMeta, LabelSelector};
+use crate::{
+    AgentPod, AgentPodPhase, AgentPodStatus, AgentReplicaSet, AgentReplicaSetSpec,
+    AgentReplicaSetStatus, Client, LabelSelector, ObjectMeta,
+};
 
 /// ReplicaSetController manages the lifecycle of AgentReplicaSets
 pub struct ReplicaSetController {
@@ -17,11 +19,14 @@ impl ReplicaSetController {
 
     /// Reconcile all replica sets
     pub async fn reconcile_all(&self) -> Result<()> {
-        let replica_sets: Vec<AgentReplicaSet> = self.client.list("agentreplicasets", "default").await?;
+        let replica_sets: Vec<AgentReplicaSet> = self.client.list_all("agentreplicasets").await?;
 
         for rs in replica_sets {
             if let Err(e) = self.reconcile_one(&rs).await {
-                warn!("Failed to reconcile replica set {}: {:?}", rs.metadata.name, e);
+                warn!(
+                    "Failed to reconcile replica set {}: {:?}",
+                    rs.metadata.name, e
+                );
             }
         }
 
@@ -38,40 +43,54 @@ impl ReplicaSetController {
         // Calculate desired and actual replica counts
         let desired_replicas = rs.spec.replicas;
         let actual_replicas = pods.len() as i32;
-        let ready_replicas = pods.iter().filter(|p| {
-            p.status.as_ref()
-                .map(|s| s.phase == AgentPodPhase::Running)
-                .unwrap_or(false)
-        }).count() as i32;
+        let ready_replicas = pods
+            .iter()
+            .filter(|p| {
+                p.status
+                    .as_ref()
+                    .map(|s| s.phase == AgentPodPhase::Running)
+                    .unwrap_or(false)
+            })
+            .count() as i32;
 
-        debug!("ReplicaSet {} - Desired: {}, Actual: {}, Ready: {}",
-            rs.metadata.name, desired_replicas, actual_replicas, ready_replicas);
+        debug!(
+            "ReplicaSet {} - Desired: {}, Actual: {}, Ready: {}",
+            rs.metadata.name, desired_replicas, actual_replicas, ready_replicas
+        );
 
         // Scale up or down as needed
         if actual_replicas < desired_replicas {
-            self.scale_up(rs, desired_replicas - actual_replicas).await?;
+            self.scale_up(rs, desired_replicas - actual_replicas)
+                .await?;
         } else if actual_replicas > desired_replicas {
-            self.scale_down(&pods, actual_replicas - desired_replicas).await?;
+            self.scale_down(&pods, actual_replicas - desired_replicas)
+                .await?;
         }
 
         // Update replica set status
-        self.update_replica_set_status(rs, actual_replicas, ready_replicas).await?;
+        self.update_replica_set_status(rs, actual_replicas, ready_replicas)
+            .await?;
 
         Ok(())
     }
 
     /// Get all pods matching the replica set's selector
     async fn get_matching_pods(&self, rs: &AgentReplicaSet) -> Result<Vec<AgentPod>> {
-        let all_pods: Vec<AgentPod> = self.client.list("agentpods", "default").await?;
+        let all_pods: Vec<AgentPod> = self.client.list_all("agentpods").await?;
 
-        let matching_pods: Vec<AgentPod> = all_pods.into_iter()
+        let matching_pods: Vec<AgentPod> = all_pods
+            .into_iter()
             .filter(|pod| {
                 // Check if pod belongs to this replica set via owner reference
-                pod.metadata.owner_references.iter()
-                    .any(|owner| {
-                        owner.kind == "AgentReplicaSet" &&
-                        owner.uid == rs.metadata.uid
-                    })
+                pod.metadata.owner_references.iter().any(|owner| {
+                    owner.kind == "AgentReplicaSet"
+                        && rs
+                            .metadata
+                            .uid
+                            .as_ref()
+                            .map(|uid| owner.uid == *uid)
+                            .unwrap_or(false)
+                })
             })
             .collect();
 
@@ -80,36 +99,43 @@ impl ReplicaSetController {
 
     /// Scale up by creating new pods
     async fn scale_up(&self, rs: &AgentReplicaSet, count: i32) -> Result<()> {
-        info!("Scaling up replica set {} by {} pods", rs.metadata.name, count);
+        info!(
+            "Scaling up replica set {} by {} pods",
+            rs.metadata.name, count
+        );
 
         for i in 0..count {
-            let pod_name = format!("{}-{}-{}", rs.metadata.name, Uuid::new_v4().as_simple()[..8].to_string(), i);
+            let uid = Uuid::new_v4().simple().to_string();
+            let pod_name = format!("{}-{}-{}", rs.metadata.name, &uid[..8], i);
 
             let pod = AgentPod::new(
                 ObjectMeta {
                     name: pod_name.clone(),
-                    namespace: "default".to_string(),
+                    namespace: rs.metadata.namespace.clone(),
                     uid: Some(Uuid::new_v4().to_string()),
                     labels: rs.metadata.labels.clone(),
-                    owner_references: vec![
-                        crate::OwnerReference {
-                            api_version: "kinetal.io/v1".to_string(),
-                            kind: "AgentReplicaSet".to_string(),
-                            name: rs.metadata.name.clone(),
-                            uid: rs.metadata.uid.clone().unwrap_or_default(),
-                            controller: Some(true),
-                            block_owner_deletion: Some(true),
-                        }
-                    ],
+                    owner_references: vec![crate::OwnerReference {
+                        api_version: "kinetal.io/v1".to_string(),
+                        kind: "AgentReplicaSet".to_string(),
+                        name: rs.metadata.name.clone(),
+                        uid: rs.metadata.uid.clone().unwrap_or_default(),
+                        controller: true,
+                        block_owner_deletion: true,
+                    }],
                     ..Default::default()
                 },
                 rs.spec.template.spec.clone(),
             );
 
-            self.client.create("agentpods", &pod).await
+            self.client
+                .create("agentpods", &pod)
+                .await
                 .context(format!("Failed to create pod {}", pod_name))?;
 
-            info!("Created pod {} for replica set {}", pod_name, rs.metadata.name);
+            info!(
+                "Created pod {} for replica set {}",
+                pod_name, rs.metadata.name
+            );
         }
 
         Ok(())
@@ -122,11 +148,15 @@ impl ReplicaSetController {
         // Sort pods by creation time, delete oldest first
         let mut sorted_pods = pods.to_vec();
         sorted_pods.sort_by(|a, b| {
-            a.metadata.creation_timestamp.cmp(&b.metadata.creation_timestamp)
+            a.metadata
+                .creation_timestamp
+                .cmp(&b.metadata.creation_timestamp)
         });
 
         for pod in sorted_pods.iter().take(count as usize) {
-            self.client.delete("agentpods", &pod.metadata.namespace, &pod.metadata.name).await
+            self.client
+                .delete("agentpods", &pod.metadata.namespace, &pod.metadata.name)
+                .await
                 .context(format!("Failed to delete pod {}", pod.metadata.name))?;
 
             info!("Deleted pod {} during scale down", pod.metadata.name);
@@ -156,7 +186,9 @@ impl ReplicaSetController {
         let mut updated_rs = rs.clone();
         updated_rs.status = Some(new_status);
 
-        self.client.update("agentreplicasets", &updated_rs).await
+        self.client
+            .update("agentreplicasets", &updated_rs)
+            .await
             .context("Failed to update replica set status")?;
 
         Ok(())

@@ -1,10 +1,10 @@
+use crate::constants::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
-use crate::constants::*;
 
 /// ObjectMeta contains metadata for all Kinetal resources
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ObjectMeta {
     /// Name of the resource
     pub name: String,
@@ -227,12 +227,8 @@ impl LabelSelectorRequirement {
         match self.operator {
             LabelSelectorOperator::Exists => label_value.is_some(),
             LabelSelectorOperator::DoesNotExist => label_value.is_none(),
-            LabelSelectorOperator::In => {
-                label_value.map_or(false, |v| self.values.contains(v))
-            }
-            LabelSelectorOperator::NotIn => {
-                label_value.map_or(true, |v| !self.values.contains(v))
-            }
+            LabelSelectorOperator::In => label_value.map_or(false, |v| self.values.contains(v)),
+            LabelSelectorOperator::NotIn => label_value.map_or(true, |v| !self.values.contains(v)),
         }
     }
 }
@@ -257,13 +253,11 @@ mod tests {
         labels.insert("app".to_string(), "web".to_string());
         labels.insert("env".to_string(), "prod".to_string());
 
-        let selector = LabelSelector::new()
-            .with_label("app", "web");
+        let selector = LabelSelector::new().with_label("app", "web");
 
         assert!(selector.matches(&labels));
 
-        let selector = LabelSelector::new()
-            .with_label("app", "api");
+        let selector = LabelSelector::new().with_label("app", "api");
 
         assert!(!selector.matches(&labels));
     }

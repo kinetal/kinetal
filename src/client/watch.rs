@@ -1,9 +1,9 @@
-use etcd_client::{Client as EtcdClient, Event, EventType};
+use etcd_client::{Client as EtcdClient, EventType};
+use futures_util::StreamExt;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
-use futures_util::StreamExt;
 
 use crate::error::{Error, Result};
 
@@ -36,7 +36,9 @@ pub struct WatchEvent {
 impl WatchEvent {
     /// Try to deserialize the value as a specific type
     pub fn try_into_resource<T: DeserializeOwned>(self) -> Result<(WatchEventType, T)> {
-        let value = self.value.ok_or(Error::Internal("No value in watch event".into()))?;
+        let value = self
+            .value
+            .ok_or(Error::Internal("No value in watch event".into()))?;
         let resource: T = serde_json::from_value(value)?;
         Ok((self.event_type, resource))
     }
@@ -84,26 +86,20 @@ impl WatchStream {
 
                         // Process each event in the response
                         for event in resp.events() {
-                            let watch_event = match event {
-                                Ok(e) => {
-                                    let event_type = WatchEventType::from(e.event_type());
-                                    let key = String::from_utf8_lossy(e.kv().key()).to_string();
-                                    let value = e.kv().value().map(|v| {
-                                        serde_json::from_slice::<Value>(v).ok()
-                                    }).flatten();
-                                    let resource_version = e.kv().version();
+                            let Some(kv) = event.kv() else {
+                                continue;
+                            };
 
-                                    WatchEvent {
-                                        event_type,
-                                        key,
-                                        value,
-                                        resource_version: Some(resource_version),
-                                    }
-                                }
-                                Err(e) => {
-                                    warn!("Failed to parse watch event: {:?}", e);
-                                    continue;
-                                }
+                            let event_type = WatchEventType::from(event.event_type());
+                            let key = String::from_utf8_lossy(kv.key()).to_string();
+                            let value = serde_json::from_slice::<Value>(kv.value()).ok();
+                            let resource_version = kv.version();
+
+                            let watch_event = WatchEvent {
+                                event_type,
+                                key,
+                                value,
+                                resource_version: Some(resource_version),
                             };
 
                             if sender.send(watch_event).is_err() {

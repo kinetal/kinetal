@@ -1,20 +1,17 @@
 use anyhow::{Context, Result};
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tokio::time::{interval, Duration};
-use tracing::{info, debug, warn, error};
+use tokio::time::{Duration, interval};
+use tracing::{debug, error, info, warn};
 
-use super::config::KinletConfig;
 use super::agent::AgentManager;
+use super::config::KinletConfig;
 use crate::{
-    Client, KinNode, KinNodeSpec, KinNodeStatus, KinNodePhase, NodeResources, ObjectMeta, AgentPod, WatchEventType,
+    AgentPod, Client, KinNode, KinNodePhase, KinNodeSpec, KinNodeStatus, NodeResources, ObjectMeta,
+    WatchEventType,
     ari::{
-        RuntimeService, RuntimeType,
-        traits::{AgentRuntimeFactory},
-        claude_code::ClaudeCodeRuntimeFactory,
-        code::CodeRuntimeFactory,
+        RuntimeService, claude_code::ClaudeCodeRuntimeFactory, code::CodeRuntimeFactory,
         openclaw::OpenClawRuntimeFactory,
-        RuntimeConfig,
     },
 };
 
@@ -37,12 +34,15 @@ impl Kinlet {
             Self::initialize_runtime_service(&config).await?
         } else {
             // Fallback to non-ARI mode for backward compatibility
-            RuntimeService::new(config.default_runtime_type)
+            Arc::new(RuntimeService::new(config.default_runtime_type))
         };
 
         let agent_manager = AgentManager::new(config.max_agents, (*runtime_service).clone());
 
-        info!("Initialized Kinlet for node: {} with ARI support", node_name);
+        info!(
+            "Initialized Kinlet for node: {} with ARI support",
+            node_name
+        );
 
         Ok(Self {
             config,
@@ -58,24 +58,37 @@ impl Kinlet {
     async fn initialize_runtime_service(config: &KinletConfig) -> Result<Arc<RuntimeService>> {
         info!("Initializing ARI Runtime Service");
 
-        let mut runtime_service = RuntimeService::new(config.default_runtime_type);
+        let runtime_service = RuntimeService::new(config.default_runtime_type);
 
         // Register all runtime factories
-        runtime_service.register_factory(Box::new(ClaudeCodeRuntimeFactory)).await?;
-        runtime_service.register_factory(Box::new(CodeRuntimeFactory)).await?;
-        runtime_service.register_factory(Box::new(OpenClawRuntimeFactory)).await?;
+        runtime_service
+            .register_factory(Box::new(ClaudeCodeRuntimeFactory))
+            .await?;
+        runtime_service
+            .register_factory(Box::new(CodeRuntimeFactory))
+            .await?;
+        runtime_service
+            .register_factory(Box::new(OpenClawRuntimeFactory))
+            .await?;
 
         // Initialize configured runtimes
-        runtime_service.initialize_all().await
+        runtime_service
+            .initialize_all()
+            .await
             .context("Failed to initialize ARI runtimes")?;
 
-        info!("ARI Runtime Service initialized with {} runtimes",
-              runtime_service.registered_runtimes().await.len());
+        info!(
+            "ARI Runtime Service initialized with {} runtimes",
+            runtime_service.registered_runtimes().await.len()
+        );
+        let health_status = runtime_service.health_check_all().await;
         for (runtime_type, health) in health_status {
             match health {
                 Ok(status) => {
-                    info!("Runtime {:?}: healthy={}, active_agents={}",
-                          runtime_type, status.healthy, status.active_agents);
+                    info!(
+                        "Runtime {:?}: healthy={}, active_agents={}",
+                        runtime_type, status.healthy, status.active_agents
+                    );
                 }
                 Err(e) => {
                     warn!("Runtime {:?}: health check failed: {:?}", runtime_type, e);
@@ -107,7 +120,9 @@ impl Kinlet {
                     break;
                 }
 
-                if let Err(e) = Self::send_heartbeat(&api_client, &node_name, &runtime_service).await {
+                if let Err(e) =
+                    Self::send_heartbeat(&api_client, &node_name, &runtime_service).await
+                {
                     warn!("Failed to send heartbeat: {:?}", e);
                 }
             }
@@ -124,9 +139,7 @@ impl Kinlet {
 
         // Get runtime info for node status
         let runtime_types = self.runtime_service.registered_runtimes().await;
-        let runtimes_info: Vec<String> = runtime_types.iter()
-            .map(|t| format!("{:?}", t))
-            .collect();
+        let runtimes_info: Vec<String> = runtime_types.iter().map(|t| format!("{:?}", t)).collect();
 
         let mut node = KinNode::new(
             ObjectMeta::new(self.node_name.clone(), "default"),
@@ -153,21 +166,36 @@ impl Kinlet {
 
         // Add runtime information to node labels
         for runtime in &runtime_types {
-            let label_key = format!("kinetal.io/runtime-{}", format!("{:?}", runtime).to_lowercase());
+            let label_key = format!(
+                "kinetal.io/runtime-{}",
+                format!("{:?}", runtime).to_lowercase()
+            );
             node.metadata.labels.insert(label_key, "true".to_string());
         }
 
-        self.api_client.create("kinnodes", &node).await
+        self.api_client
+            .create("kinnodes", &node)
+            .await
             .context("Failed to register node")?;
 
-        info!("Node registered successfully with runtimes: {:?}", runtimes_info);
+        info!(
+            "Node registered successfully with runtimes: {:?}",
+            runtimes_info
+        );
         Ok(())
     }
 
-    async fn send_heartbeat(client: &Client, node_name: &str, runtime_service: &RuntimeService) -> Result<()> {
+    async fn send_heartbeat(
+        client: &Client,
+        node_name: &str,
+        runtime_service: &RuntimeService,
+    ) -> Result<()> {
         debug!("Sending heartbeat for node: {}", node_name);
 
-        let mut node = match client.get::<KinNode>("kinnodes", "default", node_name).await {
+        let mut node = match client
+            .get::<KinNode>("kinnodes", "default", node_name)
+            .await
+        {
             Ok(n) => n,
             Err(_) => return Ok(()), // Node doesn't exist yet
         };
@@ -186,7 +214,9 @@ impl Kinlet {
             }
         }
 
-        client.update("kinnodes", &node).await
+        client
+            .update("kinnodes", &node)
+            .await
             .context("Failed to update node heartbeat")?;
 
         Ok(())
@@ -195,14 +225,16 @@ impl Kinlet {
     async fn watch_pods(&self) -> Result<()> {
         info!("Watching pods for node: {}", self.node_name);
 
-        let endpoints = self.api_client.endpoints();
-        let mut stream = self.api_client.watch("agentpods", "default").await;
+        let mut stream = self.api_client.watch_all("agentpods").await;
 
         use futures_util::StreamExt;
         while let Some(event_result) = stream.next().await {
             match event_result {
                 Ok(event) => {
-                    debug!("Received watch event: {:?} for {}", event.event_type, event.key);
+                    debug!(
+                        "Received watch event: {:?} for {}",
+                        event.event_type, event.key
+                    );
 
                     // Process pod event if it's assigned to this node
                     if let Some(pod) = self.get_pod_from_event(&event).await {
@@ -244,7 +276,10 @@ impl Kinlet {
     async fn handle_pod_event(&self, event_type: &WatchEventType, mut pod: AgentPod) -> Result<()> {
         match event_type {
             WatchEventType::Added | WatchEventType::Modified => {
-                info!("Processing pod {} (assigned to this node)", pod.metadata.name);
+                info!(
+                    "Processing pod {} (assigned to this node)",
+                    pod.metadata.name
+                );
                 self.sync_pod(&mut pod).await?;
             }
             WatchEventType::Deleted => {
@@ -258,7 +293,7 @@ impl Kinlet {
     }
 
     /// Sync a pod's state
-    async fn sync_pod(&mut self, pod: &mut AgentPod) -> Result<()> {
+    async fn sync_pod(&self, pod: &mut AgentPod) -> Result<()> {
         // Start the pod's agents via ARI
         if let Err(e) = self.agent_manager.start_pod(pod).await {
             warn!("Failed to start pod {}: {:?}", pod.metadata.name, e);
@@ -267,7 +302,10 @@ impl Kinlet {
         } else {
             // Sync status from ARI runtimes
             for agent_spec in &pod.spec.agents {
-                let _ = self.agent_manager.sync_agent_status(&pod.metadata.name, &agent_spec.name).await;
+                let _ = self
+                    .agent_manager
+                    .sync_agent_status(&pod.metadata.name, &agent_spec.name)
+                    .await;
             }
 
             // Get and update pod status
@@ -275,7 +313,9 @@ impl Kinlet {
         }
 
         // Update pod status in etcd
-        self.api_client.update("agentpods", pod).await
+        self.api_client
+            .update("agentpods", pod)
+            .await
             .context("Failed to update pod status")?;
 
         Ok(())
@@ -287,7 +327,8 @@ impl Kinlet {
         let mut metrics = serde_json::Map::new();
 
         for runtime_type in runtime_types {
-            if let Ok(runtime_metrics) = self.runtime_service.get_metrics(Some(runtime_type)).await {
+            if let Ok(runtime_metrics) = self.runtime_service.get_metrics(Some(runtime_type)).await
+            {
                 metrics.insert(
                     format!("{:?}", runtime_type).to_lowercase(),
                     serde_json::to_value(runtime_metrics)?,
@@ -317,10 +358,7 @@ impl Kinlet {
                     "error": e.to_string(),
                 }),
             };
-            health.insert(
-                format!("{:?}", runtime_type).to_lowercase(),
-                status_value,
-            );
+            health.insert(format!("{:?}", runtime_type).to_lowercase(), status_value);
         }
 
         Ok(serde_json::Value::Object(health))

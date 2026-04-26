@@ -1,11 +1,11 @@
 # 资源类型
 
-本文档详细介绍 Kinetal 中的所有资源类型。
+本文档描述 Kinetal 的核心资源模型。这里的重点不是“对象越像 Kubernetes 越好”，而是让资源足够表达 **Agent 编排与调度** 所需的语义。
 
-## 资源层次结构
+## 资源层次
 
-```
-Namespace（命名空间）
+```text
+Namespace
 ├── AgentDeployment
 │   └── AgentReplicaSet
 │       └── AgentPod
@@ -14,372 +14,152 @@ Namespace（命名空间）
 ├── AgentConfig
 └── AgentSecret
 
-KinNode（节点，集群级别）
+KinNode（集群级）
 ```
 
 ## AgentPod
 
-### 概述
+AgentPod 是最小的调度和执行单元。它表示一组在同一运行环境中协作的 Agent。
 
-AgentPod 是 Kinetal 中最小的部署单元，类似于 Kubernetes 的 Pod。一个 AgentPod 可以包含一个或多个协同工作的 Agent。
+### 适合表达什么
 
-### 核心特性
+- 多 Agent 共享上下文
+- 一个主 Agent + 多个专家 Agent
+- 需要共同使用工具和 memory 的执行单元
 
-- **原子性**：Pod 内的 Agent 一起调度、一起生命周期
-- **共享上下文**：Agent 间可以共享内存和通信
-- **网络隔离**：每个 Pod 有独立的网络命名空间
-- **存储共享**：Agent 间可以共享存储卷
+### 主要字段
+
+- `agents`：Agent 列表
+- `resources`：Pod 级资源需求
+- `node_name`：调度结果
+- `node_selector`：节点硬约束
+- `restart_policy`：重启策略
+- `communication`：通信模式
+- `affinity` / `tolerations`：调度约束
 
 ### 生命周期
 
+```text
+Pending -> Running -> Succeeded / Failed / Terminated
 ```
-Pending → Running → Succeeded/Failed/Terminated
-           ↺ (根据 restartPolicy 可重启)
-```
-
-### 状态转换
-
-| 当前状态 | 可转换到 |
-|---------|---------|
-| Pending | Running |
-| Running | Succeeded, Failed, Terminated |
-| Succeeded | - (终态) |
-| Failed | Running (如果重启) |
-| Terminated | - (终态) |
 
 ## AgentDeployment
 
-### 概述
+AgentDeployment 描述一个长期运行的 Agent 工作负载。
 
-AgentDeployment 提供声明式的更新机制，管理无状态 AgentPod 的副本集。
+### 它负责什么
 
-### 核心特性
+- 维护副本数
+- 创建和更新 ReplicaSet
+- 支持滚动更新
+- 保留历史版本和更新状态
 
-- **滚动更新**：逐步替换旧 Pod，确保服务可用
-- **版本管理**：保留历史版本，支持回滚
-- **暂停/恢夏**：可以暂停更新进行调试
-- **进度跟踪**：实时显示更新进度
+### 与 AgentPod 的关系
 
-### 更新策略
-
-#### RollingUpdate（滚动更新）
-
-默认策略，特点：
-- 逐步替换 Pod，确保最小可用副本
-- 可配置 maxUnavailable 和 maxSurge
-- 更新失败时自动回滚
-
-#### Recreate（重建更新）
-
-先删除所有旧 Pod 再创建新 Pod：
-- 会导致短暂的服务中断
-- 适合需要完全重建的场景
+```text
+AgentDeployment
+  -> AgentReplicaSet
+  -> AgentPod
+```
 
 ## AgentReplicaSet
 
-### 概述
+AgentReplicaSet 是 Deployment 的收敛层，负责让运行中的 Pod 数量保持稳定。
 
-AgentReplicaSet 是 Deployment 的中间资源，负责维护稳定的副本数量。
+它的职责很直接：
 
-### 核心特性
+- 少了就补
+- 多了就删
+- 模板变了就配合滚动更新
 
-- **期望状态管理**：确保运行指定数量的 Pod
-- **自愈能力**：Pod 故障时自动重建
-- **标签选择**：精确控制管理的 Pod
+## AgentWorkflow
 
-### 与 Deployment 的关系
+AgentWorkflow 是更高一层的编排对象，用来描述多个任务之间的依赖关系。
 
-```
-AgentDeployment (用户声明)
-    ↓ 创建/更新
-AgentReplicaSet (中间层)
-    ↓ 管理副本
-AgentPod (实际运行)
-```
+### 它负责什么
 
-## AgentService
+- 描述任务 DAG
+- 按依赖顺序启动任务
+- 把任务映射为可执行的 AgentPod
+- 汇总任务状态，形成工作流状态
 
-### 概述
+### 适合表达什么
 
-AgentService 定义一组 AgentPod 的访问策略，提供服务发现和负载均衡。
+- 线性流水线
+- 带分支依赖的 Agent 编排
+- 多阶段的分析、生成、审核流程
 
-### 服务类型
+## AgentPolicy
 
-| 类型 | 说明 | 使用场景 |
-|-----|------|---------|
-| ClusterIP | 集群内部虚拟 IP | 内部服务调用 |
-| NodePort | 每个节点端口映射 | 外部访问（简单） |
-| LoadBalancer | 云厂商负载均衡器 | 生产环境外部访问 |
-| ExternalName | DNS CNAME 映射 | 集成外部服务 |
+AgentPolicy 用来抽取可复用的执行和放置默认值。
 
-### 会话亲和性
+### 它负责什么
 
-控制请求是否总是路由到同一个 Pod：
-- **ClientIP**：同一客户端 IP 的请求到同一 Pod
-- **None**：随机路由（默认）
+- 默认节点选择器
+- 默认容忍项
+- 并行度上限
+- 重试和超时默认值
+
+### 设计意义
+
+当多个工作流共享同一组调度和执行偏好时，把它们提到 Policy 层更容易统一治理。
 
 ## KinNode
 
-### 概述
+KinNode 表示一个可执行 Agent 的节点。
 
-KinNode 代表一个工作节点，运行 kinlet 代理。
+### 关键字段
 
-### 核心特性
+- `spec.unschedulable`：是否允许调度
+- `spec.labels`：节点标签
+- `spec.taints`：节点污点
+- `status.phase`：节点状态
+- `status.capacity` / `status.allocatable`：容量和可分配资源
+- `status.pods`：节点上已有的 Pod
 
-- **资源上报**：定期上报 CPU、内存、GPU 容量
-- **健康检查**：节点异常时自动标记为 NotReady
-- **污点管理**：支持专用节点调度
-- **标签机制**：灵活的节点分组
+### 设计意义
 
-### 节点条件
+KinNode 不只是“机器记录”，它还是调度器的输入信号：
 
-| 条件 | 说明 |
-|-----|-----|
-| Ready | 节点健康，可接收 Pod |
-| MemoryPressure | 内存压力 |
-| DiskPressure | 磁盘压力 |
-| PIDPressure | PID 压力 |
-| NetworkUnavailable | 网络不可用 |
+- 这个节点适合跑什么类型的 Agent
+- 这个节点还能容纳多少 Agent
+- 这个节点是否应该暂时退出调度
 
-## AgentConfig
+## AgentService
 
-### 概述
+AgentService 定义一组 AgentPod 的访问方式和路由策略。
 
-AgentConfig 存储非敏感的配置数据。
+它更像“服务入口”，而不是执行单元。
 
-### 使用场景
+## AgentConfig / AgentSecret
 
-- Agent 系统提示词模板
-- 参数化配置
-- 环境变量注入
+- **AgentConfig**：非敏感配置，例如提示词模板、参数开关
+- **AgentSecret**：敏感配置，例如 API Key、证书和 token
 
-### 最佳实践
+## 资源设计原则
 
-- 使用标签区分不同环境
-- 配置变更后重启关联 Pod
-- 使用 ConfigMap 管理通用配置
+### 1. 先表达意图，再执行
 
-## AgentSecret
+资源应该优先表达“想要什么”，而不是强制用户描述“怎么跑”。
 
-### 概述
+### 2. 让调度信息显式化
 
-AgentSecret 存储敏感数据，如 API 密钥、证书等。
+如果一个 Agent 对节点有要求，就应该写成 `node_selector`、`affinity` 或 `resources`。
 
-### 安全特性
+### 3. 让协作关系可见
 
-- **base64 编码**：存储数据经过编码
-- **命名空间隔离**：仅同一命名空间可访问
-- **最小权限**：按需配置访问权限
+AgentPod 内的 `agents` 不只是列表，而是一个协作关系集合。
 
-### 使用场景
+### 4. 让状态可恢复
 
-- LLM API 密钥
-- 数据库连接字符串
-- TLS 证书
-- 私钥文件
+资源对象需要足够的信息，让控制器和执行层在重启后恢复运行。
 
-## Namespace
+## 推荐理解方式
 
-### 概述
+如果你从产品角度看这些资源，可以把它们理解成：
 
-Namespace 提供资源隔离，允许在同一集群中创建多个虚拟集群。
-
-### 使用场景
-
-- 多环境：dev/staging/prod
-- 多团队：team-a/team-b
-- 多租户：tenant-1/tenant-2
-
-### 隔离级别
-
-- **资源隔离**：不同命名空间的资源不重叠
-- **策略隔离**：可以配置命名空间级别的策略
-- **配额隔离**：每个命名空间可以设置资源配额
-
-## 资源关系图
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                     AgentDeployment                    │
-│                                                        │
-│  ┌──────────────────────────────────────────┐                │
-│  │        AgentReplicaSet              │                │
-│  │                                         │                │
-│  │  ┌────────┐  ┌────────┐  ┌───────┐ │                │
-│  │  │AgentPod│  │AgentPod│  │AgentPod│ │                │
-│  │  └────────┘  └────────┘  └───────┘ │                │
-│  │        │            │            │      │                │
-│  │        └────────────┴────────────┘      │                │
-│  │                OwnerReference             │                │
-│  └──────────────────────────────────────────┘                │
-│                                                        │
-└─────────────────────────────────────────────────────────┘
-
-         ┌─────────────────┐
-         │  AgentService   │
-         │  (通过选择器)    │
-         └─────────────────┘
-                   │
-                   │ (匹配 labels)
-                   │
-         ┌─────────────────┐
-         │    AgentPod    │
-         │   app: my-app   │
-         └─────────────────┘
-```
-
-## 标签和选择器
-
-### 标签 (Labels)
-
-键值对元数据，用于组织和选择资源：
-
-```yaml
-metadata:
-  labels:
-    app: my-application
-    version: v1.0.0
-    environment: production
-    tier: frontend
-```
-
-### 选择器 (Selectors)
-
-基于标签筛选资源的规则：
-
-```yaml
-# 精确匹配
-selector:
-  matchLabels:
-    app: my-app
-
-# 集合匹配
-selector:
-  matchLabels:
-    app: my-app
-    environment: production
-
-# 表达式匹配
-selector:
-  matchExpressions:
-    - key: environment
-      operator: In
-      values: [staging, production]
-    - key: tier
-      operator: NotIn
-      values: [database]
-```
-
-### 操作符
-
-| 操作符 | 说明 |
-|-------|-----|
-| In | 值在列表中 |
-| NotIn | 值不在列表中 |
-| Exists | 键存在 |
-| DoesNotExist | 键不存在 |
-
-## 注解 (Annotations)
-
-用于存储非标识性元数据：
-
-```yaml
-metadata:
-  annotations:
-    description: "This agent handles customer inquiries"
-    owner: "team-platform"
-    kinetal.io/last-applied-config: "..."
-    deployment.kinetal.io/revision: "3"
-```
-
-## 最终izers (Finalizers)
-
-用于防止资源被意外删除：
-
-```yaml
-metadata:
-  finalizers:
-    - kinetal.io/pod-protection
-```
-
-### 工作流程
-
-1. 用户请求删除资源
-2. 设置 deletionTimestamp，但保留资源
-3. 控制器检测到删除请求
-4. 执行清理操作
-5. 移除 finalizer
-6. 资源被真正删除
-
-## 生成器 (Generation)
-
-每次 spec 变更时递增：
-
-```yaml
-metadata:
-  generation: 5  # spec 已变更 5 次
-```
-
-## 资源版本 (ResourceVersion)
-
-用于乐观并发控制：
-
-```yaml
-metadata:
-  resourceVersion: "12345"
-```
-
-### 更新冲突处理
-
-```bash
-# 获取资源
-GET /api/v1/agentpods/my-pod
-# resourceVersion: 12345
-
-# 另一客户端同时更新
-PUT /api/v1/agentpods/my-pod
-# resourceVersion: 12345
-
-# 本地客户端尝试更新（旧版本）
-PUT /api/v1/agentpods/my-pod
-# resourceVersion: 12345 (冲突！)
-# 返回 409 Conflict
-```
-
-## 资源配额（规划中）
-
-限制命名空间内的资源使用：
-
-```yaml
-apiVersion: kinetal.io/v1
-kind: ResourceQuota
-metadata:
-  name: compute-resources
-  namespace: my-namespace
-spec:
-  hard:
-    pods: "10"
-    requests.cpu: "4"
-    requests.memory: "8Gi"
-```
-
-## 资源限制（规划中）
-
-限制单个 Pod 的资源使用：
-
-```yaml
-apiVersion: kinetal.io/v1
-kind: LimitRange
-metadata:
-  name: pod-limits
-  namespace: my-namespace
-spec:
-  limits:
-  - type: Container
-    default:
-      cpu: "500m"
-      memory: "512Mi"
-    defaultRequest:
-      cpu: "250m"
-      memory: "256Mi"
-```
+- `AgentPod`：一个可被调度的 Agent 协作单元
+- `AgentDeployment`：一个长期运行的工作负载声明
+- `KinNode`：一个执行资源池中的节点
+- `AgentService`：一个访问入口
+- `AgentConfig` / `AgentSecret`：运行所需配置

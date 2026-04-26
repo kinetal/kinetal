@@ -1,275 +1,95 @@
 # Kinetal
 
-**Kinetal** 是一个参考 Kubernetes 管理容器的设计理念，用于管理 AI Agent 的编排系统。
+Kinetal 是一个面向 AI Agent 的编排与调度系统。它借鉴 Kubernetes 的控制平面思想，但目标不是管理容器，而是管理可协作、可调度、可恢复的 Agent 执行单元。
 
-## 概述
+## 它要解决什么问题
 
-Kinetal 将 AI Agent 视为一等公民，借鉴 Kubernetes 的成熟架构，提供：
+- **把 Agent 当作一等公民**：Agent 不是脚本片段，而是可声明、可部署、可治理的运行对象
+- **把编排和调度分开**：编排负责“做什么、怎么协作”，调度负责“在哪个节点执行”
+- **把期望状态变成现实**：用户提交声明式资源，系统通过控制循环持续收敛
+- **把执行层抽象出来**：节点上的 kinlet 负责实际运行、心跳、状态同步和 runtime 管理
+- **把工作流纳入系统**：`AgentWorkflow` 和 `AgentPolicy` 让多步骤 Agent 编排成为一等公民
 
-- **声明式配置**：使用 YAML 定义 Agent 部署规格
-- **自动化调度**：智能调度 Agent 到合适的节点
-- **自愈能力**：自动检测和恢复故障 Agent
-- **弹性伸缩**：支持 Deployment 自动扩缩容
-- **多 Agent 协作**：AgentPod 支持多个 Agent 共享上下文协同工作
+## 系统主线
 
-## 架构
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                        kinctl (CLI)                          │
-└─────────────────────────┬───────────────────────────────────┘
-                          │
-                          ▼
-┌─────────────────────────────────────────────────────────────┐
-│                     kin-apiserver                            │
-│              (REST API / etcd 存储)                          │
-└───────────┬─────────────────────────┬───────────────────────┘
-            │                         │
-            ▼                         ▼
-┌───────────────────┐     ┌───────────────────────────────────┐
-│  kin-controller   │     │         kin-scheduler             │
-│ (Deployment/RS)   │     │     (Pod 调度策略)                 │
-└───────────────────┘     └───────────────────────────────────┘
-                                      │
-                                      ▼
-                    ┌─────────────────────────────────┐
-                    │            kinlet               │
-                    │     (节点代理 / Agent 管理)      │
-                    │                                 │
-                    │  ┌─────────┐  ┌─────────┐      │
-                    │  │ Agent 1 │  │ Agent 2 │ ...  │
-                    │  └─────────┘  └─────────┘      │
-                    └─────────────────────────────────┘
+```text
+用户 / kinctl
+    -> kin-apiserver (资源入口与状态存储)
+    -> kin-controller (期望状态收敛)
+    -> kin-scheduler (节点放置决策)
+    -> kinlet (节点执行与运行时管理)
 ```
 
-## 核心概念
+### 核心分层
+
+- **控制平面**：`kin-apiserver`、`kin-controller`、`kin-scheduler`
+- **执行平面**：`kinlet`
+- **交互层**：`kinctl`、REST API
+
+## 核心抽象
 
 ### AgentPod
 
-AgentPod 是 Kinetal 中最小的部署单元，类似于 Kubernetes 的 Pod。一个 AgentPod 可以包含一个或多个协同工作的 Agent。
-
-```yaml
-apiVersion: kinetal.io/v1
-kind: AgentPod
-metadata:
-  name: my-agent-pod
-  namespace: default
-spec:
-  agents:
-    - name: main-agent
-      image: claude-sonnet:latest
-      role: Leader
-      systemPrompt: |
-        You are a helpful AI assistant.
-      llmConfig:
-        model: claude-sonnet-4-6
-        temperature: 0.7
-        maxTokens: 4096
-      tools:
-        - name: web-search
-          type: WebSearch
-      memory:
-        type: LongTerm
-        maxEntries: 1000
-    - name: specialist-agent
-      image: claude-haiku:latest
-      role: Specialist
-  communication: SharedMemory  # SharedMemory | Http | Grpc | PubSub
-  restartPolicy: Always
-  nodeSelector:
-    gpu: "true"
-```
+AgentPod 是最小的调度与执行单元。它代表一组需要共享上下文、工具和生命周期的 Agent。
 
 ### AgentDeployment
 
-AgentDeployment 管理 AgentPod 的副本集，支持滚动更新和回滚。
-
-```yaml
-apiVersion: kinetal.io/v1
-kind: AgentDeployment
-metadata:
-  name: my-deployment
-  namespace: default
-spec:
-  replicas: 3
-  selector:
-    matchLabels:
-      app: my-agent
-  template:
-    metadata:
-      labels:
-        app: my-agent
-    spec:
-      agents:
-        - name: worker
-          image: claude-haiku:latest
-          role: Worker
-  strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 1
-      maxSurge: 1
-```
+AgentDeployment 负责描述长期运行的 Agent 工作负载，并通过副本和滚动更新维持期望状态。
 
 ### KinNode
 
-KinNode 代表一个运行 kinlet 的物理或虚拟机器。
+KinNode 表示可被调度的执行节点，由 kinlet 注册并持续上报健康与容量信息。
 
-```yaml
-apiVersion: kinetal.io/v1
-kind: KinNode
-metadata:
-  name: node-1
-spec:
-  unschedulable: false
-  labels:
-    gpu: "true"
-    region: us-west
-  taints:
-    - key: dedicated
-      value: ai-workload
-      effect: NoSchedule
-```
+### 调度与执行
 
-### AgentService
+- Scheduler 根据 `node_selector`、`tolerations`、`affinity` 和节点容量做放置决策
+- Controller 负责 Deployment / ReplicaSet / Pod 的持续收敛
+- Kinlet 负责 Agent runtime、生命周期、心跳和本地状态同步
 
-AgentService 定义了一组 AgentPod 的访问策略。
+## 仓库结构
 
-```yaml
-apiVersion: kinetal.io/v1
-kind: AgentService
-metadata:
-  name: my-service
-  namespace: default
-spec:
-  type: ClusterIP
-  selector:
-    matchLabels:
-      app: my-agent
-  ports:
-    - name: http
-      protocol: TCP
-      port: 8080
-```
+- `src/apiserver`：API 服务
+- `src/controller`：控制器管理器与资源收敛逻辑
+- `src/scheduler`：AgentPod 调度器
+- `src/kinlet`：节点执行代理
+- `src/ari`：runtime 抽象与实现
+- `src/kinctl`：命令行客户端
+- `docs/`：设计、使用和运维文档
 
-## 组件
+## 文档入口
 
-| 组件 | 说明 |
-|------|------|
-| `kin-apiserver` | REST API 服务器，提供资源 CRUD 操作 |
-| `kin-scheduler` | 调度器，负责将 AgentPod 调度到合适的节点 |
-| `kin-controller` | 控制器管理器，运行 Deployment、ReplicaSet 控制器 |
-| `kinlet` | 节点代理，负责节点上的 Agent 生命周期管理 |
-| `kinctl` | 命令行工具，用于与 Kinetal 交互 |
+- [架构设计](./docs/architecture.md)
+- [调度设计](./docs/scheduling.md)
+- [资源类型](./docs/resources.md)
+- [快速开始](./docs/quickstart.md)
+- [API 参考](./docs/api-reference.md)
+- [监控和故障排查](./docs/monitoring.md)
+- [kinctl 使用指南](./docs/kinctl-guide.md)
 
-## 快速开始
+## 当前实现状态
 
-### 前置条件
+仓库当前已经包含：
 
-- Rust 1.75+
-- etcd 3.5+
+- API Server、Scheduler、Controller、Kinlet、Kinctl 的基础骨架
+- AgentPod / AgentDeployment / KinNode 等核心资源定义
+- AgentWorkflow / AgentPolicy 的编排层资源与控制器
+- 基于 etcd 的资源存储与 watch 机制
+- kinlet 上的 runtime 抽象与多实现支持
 
-### 安装
+如果你想把它继续演进成“真正的 Agent 编排调度平台”，下一步建议重点补齐：
+
+1. 编排语义：Workflow、Task、Policy、Placement Group
+2. 调度能力：队列、优先级、配额、抢占、亲和/反亲和
+3. 运行时治理：健康检查、重试、隔离、可观测性
+4. 多租户能力：Namespace、RBAC、资源配额、审计
+
+## 快速体验
 
 ```bash
-# 克隆仓库
-git clone https://github.com/kinetal/kinetal.git
-cd kinetal
-
-# 编译
 cargo build --release
-
-# 编译后的二进制文件位于 target/release/ 目录
-```
-
-### 启动服务
-
-```bash
-# 1. 启动 etcd (如果尚未运行)
-etcd &
-
-# 2. 启动 API Server
 ./target/release/kin-apiserver &
-
-# 3. 启动 Scheduler
 ./target/release/kin-scheduler &
-
-# 4. 启动 Controller
 ./target/release/kin-controller &
-
-# 5. 在工作节点上启动 kinlet
 ./target/release/kinlet --node-name node-1 &
+./target/release/kinctl get nodes
 ```
-
-### 使用 kinctl
-
-```bash
-# 创建部署
-kinctl apply -f deployment.yaml
-
-# 查看部署列表
-kinctl get deployments
-
-# 查看 AgentPod 状态
-kinctl get agentpods -n default
-
-# 描述资源详情
-kinctl describe agentpod my-agent-pod
-
-# 删除资源
-kinctl delete deployment my-deployment
-```
-
-## 资源类型对照
-
-| Kubernetes | Kinetal | 说明 |
-|------------|---------|------|
-| Pod | AgentPod | 最小部署单元，包含一个或多个 Agent |
-| Deployment | AgentDeployment | 声明式更新，管理 AgentPod 副本 |
-| ReplicaSet | AgentReplicaSet | 维护稳定的副本数量 |
-| Service | AgentService | 服务发现和负载均衡 |
-| Node | KinNode | 工作节点 |
-| ConfigMap | AgentConfig | 配置数据 |
-| Secret | AgentSecret | 敏感数据 |
-| Namespace | Namespace | 资源隔离 |
-
-## Agent 角色类型
-
-```rust
-pub enum AgentRole {
-    Worker,      // 执行具体任务
-    Leader,      // 协调其他 Agent
-    Specialist,  // 专业领域专家
-    Orchestrator, // 编排多个 Agent 协作
-}
-```
-
-## 调度策略
-
-Kinetal 调度器支持以下特性：
-
-- **节点选择器 (NodeSelector)**：简单的键值对匹配
-- **节点亲和性 (NodeAffinity)**：更复杂的节点选择规则
-- **污点和容忍 (Taints/Tolerations)**：专用节点调度
-- **资源请求**：CPU、内存、GPU 资源调度
-
-## 开发
-
-```bash
-# 运行测试
-cargo test
-
-# 代码检查
-cargo clippy
-
-# 格式化代码
-cargo fmt
-```
-
-## 许可证
-
-MIT License
-
-## 贡献
-
-欢迎提交 Issue 和 Pull Request！

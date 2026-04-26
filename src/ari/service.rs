@@ -4,10 +4,10 @@ use futures::stream::BoxStream;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tracing::{debug, info, warn, error};
+use tracing::{debug, error, info, warn};
 
-use super::types::*;
 use super::traits::{AgentRuntime, AgentRuntimeFactory};
+use super::types::*;
 
 /// Runtime Service manages multiple agent runtimes
 ///
@@ -44,8 +44,10 @@ impl RuntimeService {
     /// Initialize a runtime
     pub async fn initialize_runtime(&self, runtime_type: RuntimeType) -> Result<()> {
         let factories = self.factories.read().await;
-        let factory = factories.get(&runtime_type)
-            .context(format!("No factory registered for runtime type: {:?}", runtime_type))?;
+        let factory = factories.get(&runtime_type).context(format!(
+            "No factory registered for runtime type: {:?}",
+            runtime_type
+        ))?;
 
         // Create default config for the runtime
         let config = RuntimeConfig {
@@ -53,16 +55,20 @@ impl RuntimeService {
             ..Default::default()
         };
 
-        let runtime = factory.create(config).await
-            .context(format!("Failed to create runtime instance: {:?}", runtime_type))?;
+        let runtime = factory.create(config).await.context(format!(
+            "Failed to create runtime instance: {:?}",
+            runtime_type
+        ))?;
 
         // Initialize the runtime
-        runtime.initialize().await
+        runtime
+            .initialize()
+            .await
             .context(format!("Failed to initialize runtime: {:?}", runtime_type))?;
 
         // Store the runtime
         let mut runtimes = self.runtimes.write().await;
-        runtimes.insert(runtime_type, runtime);
+        runtimes.insert(runtime_type, runtime.into());
         drop(runtimes);
 
         info!("Runtime {:?} initialized successfully", runtime_type);
@@ -81,11 +87,15 @@ impl RuntimeService {
     }
 
     /// Get a runtime by type
-    async fn get_runtime(&self, runtime_type: Option<RuntimeType>) -> Result<Arc<dyn AgentRuntime>> {
+    async fn get_runtime(
+        &self,
+        runtime_type: Option<RuntimeType>,
+    ) -> Result<Arc<dyn AgentRuntime>> {
         let runtime_type = runtime_type.unwrap_or(self.default_runtime);
         let runtimes = self.runtimes.read().await;
 
-        runtimes.get(&runtime_type)
+        runtimes
+            .get(&runtime_type)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("Runtime {:?} not initialized", runtime_type))
     }
@@ -94,38 +104,75 @@ impl RuntimeService {
     pub async fn create_agent(&self, request: AgentCreateRequest) -> Result<AgentCreateResponse> {
         debug!("Creating agent {}/{}", request.pod_name, request.agent_name);
 
-        let runtime = self.get_runtime(Some(request.runtime_config.runtime_type)).await?;
+        let runtime = self
+            .get_runtime(Some(request.runtime_config.runtime_type))
+            .await?;
         runtime.create_agent(request).await
     }
 
     /// Execute an agent
-    pub async fn execute_agent(&self, request: AgentExecuteRequest) -> Result<AgentExecuteResponse> {
+    pub async fn execute_agent(
+        &self,
+        request: AgentExecuteRequest,
+    ) -> Result<AgentExecuteResponse> {
         let factories = self.factories.read().await;
-        let runtime_type = request.instance_id.runtime_instance_id.split('@').next()
+        let runtime_type = request
+            .instance_id
+            .runtime_instance_id
+            .split('@')
+            .next()
             .and_then(|t| RuntimeType::from_str(t))
-            .or_else(|| factories.keys().find(|&&k| k == self.default_runtime).copied());
+            .or_else(|| {
+                factories
+                    .keys()
+                    .find(|&&k| k == self.default_runtime)
+                    .copied()
+            });
 
         let runtime = self.get_runtime(runtime_type).await?;
         runtime.execute_agent(request).await
     }
 
     /// Execute an agent with streaming
-    pub async fn execute_agent_stream(&self, request: AgentExecuteRequest) -> Result<BoxStream<'static, Result<AgentStreamEvent>>> {
+    pub async fn execute_agent_stream(
+        &self,
+        request: AgentExecuteRequest,
+    ) -> Result<BoxStream<'static, Result<AgentStreamEvent>>> {
         let factories = self.factories.read().await;
-        let runtime_type = request.instance_id.runtime_instance_id.split('@').next()
+        let runtime_type = request
+            .instance_id
+            .runtime_instance_id
+            .split('@')
+            .next()
             .and_then(|t| RuntimeType::from_str(t))
-            .or_else(|| factories.keys().find(|&&k| k == self.default_runtime).copied());
+            .or_else(|| {
+                factories
+                    .keys()
+                    .find(|&&k| k == self.default_runtime)
+                    .copied()
+            });
 
         let runtime = self.get_runtime(runtime_type).await?;
         runtime.execute_agent_stream(request).await
     }
 
     /// Get agent status
-    pub async fn get_agent_status(&self, instance_id: &AgentInstanceId) -> Result<AgentStatusResponse> {
+    pub async fn get_agent_status(
+        &self,
+        instance_id: &AgentInstanceId,
+    ) -> Result<AgentStatusResponse> {
         let factories = self.factories.read().await;
-        let runtime_type = instance_id.runtime_instance_id.split('@').next()
+        let runtime_type = instance_id
+            .runtime_instance_id
+            .split('@')
+            .next()
             .and_then(|t| RuntimeType::from_str(t))
-            .or_else(|| factories.keys().find(|&&k| k == self.default_runtime).copied());
+            .or_else(|| {
+                factories
+                    .keys()
+                    .find(|&&k| k == self.default_runtime)
+                    .copied()
+            });
 
         let runtime = self.get_runtime(runtime_type).await?;
         runtime.get_agent_status(instance_id).await
@@ -134,9 +181,18 @@ impl RuntimeService {
     /// Stop an agent
     pub async fn stop_agent(&self, request: AgentStopRequest) -> Result<AgentStopResponse> {
         let factories = self.factories.read().await;
-        let runtime_type = request.instance_id.runtime_instance_id.split('@').next()
+        let runtime_type = request
+            .instance_id
+            .runtime_instance_id
+            .split('@')
+            .next()
             .and_then(|t| RuntimeType::from_str(t))
-            .or_else(|| factories.keys().find(|&&k| k == self.default_runtime).copied());
+            .or_else(|| {
+                factories
+                    .keys()
+                    .find(|&&k| k == self.default_runtime)
+                    .copied()
+            });
 
         let runtime = self.get_runtime(runtime_type).await?;
         runtime.stop_agent(request).await
@@ -145,16 +201,27 @@ impl RuntimeService {
     /// Delete an agent
     pub async fn delete_agent(&self, instance_id: &AgentInstanceId) -> Result<()> {
         let factories = self.factories.read().await;
-        let runtime_type = instance_id.runtime_instance_id.split('@').next()
+        let runtime_type = instance_id
+            .runtime_instance_id
+            .split('@')
+            .next()
             .and_then(|t| RuntimeType::from_str(t))
-            .or_else(|| factories.keys().find(|&&k| k == self.default_runtime).copied());
+            .or_else(|| {
+                factories
+                    .keys()
+                    .find(|&&k| k == self.default_runtime)
+                    .copied()
+            });
 
         let runtime = self.get_runtime(runtime_type).await?;
         runtime.delete_agent(instance_id).await
     }
 
     /// Get runtime health status
-    pub async fn health_check(&self, runtime_type: Option<RuntimeType>) -> Result<RuntimeHealthStatus> {
+    pub async fn health_check(
+        &self,
+        runtime_type: Option<RuntimeType>,
+    ) -> Result<RuntimeHealthStatus> {
         let runtime = self.get_runtime(runtime_type).await?;
         runtime.health_check().await
     }
@@ -166,7 +233,10 @@ impl RuntimeService {
     }
 
     /// Get runtime capabilities
-    pub async fn get_capabilities(&self, runtime_type: Option<RuntimeType>) -> Result<RuntimeCapabilities> {
+    pub async fn get_capabilities(
+        &self,
+        runtime_type: Option<RuntimeType>,
+    ) -> Result<RuntimeCapabilities> {
         let runtime = self.get_runtime(runtime_type).await?;
         Ok(runtime.capabilities())
     }
@@ -179,7 +249,11 @@ impl RuntimeService {
         for runtime in runtimes.values() {
             match runtime.list_agents().await {
                 Ok(mut agents) => all_agents.append(&mut agents),
-                Err(e) => warn!("Failed to list agents for runtime {}: {:?}", runtime.name(), e),
+                Err(e) => warn!(
+                    "Failed to list agents for runtime {}: {:?}",
+                    runtime.name(),
+                    e
+                ),
             }
         }
 
